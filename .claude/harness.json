@@ -1,0 +1,21 @@
+{
+  "project": "[채움] 프로젝트 이름",
+  "about": "[채움] 무엇을 만드는지 한두 문장",
+  "stack": "[채움] 언어와 기술, 버전",
+  "screen": true,
+  "database": true,
+  "protected": ["data/", "고객답변/"],
+  "app": ["backend/", "frontend/"],
+  "scope": {
+    "backend-dev": ["backend/", ".env.example", "scripts/", "compose.yaml"],
+    "frontend-dev": ["frontend/"],
+    "qa": []
+  },
+  "test": ["[채움] 시험 명령 (예: pytest)"],
+  "test_by": {},
+  "run": ["[채움] 실행 명령 (예: uvicorn app.main:app)"],
+  "allow": [],
+  "sources": "[채움] 고객 원문과 데이터가 어디에 있고 무엇인지",
+  "source_files": [],
+  "ignore": ["node_modules", "__pycache__", ".venv", "build", "dist"]
+}

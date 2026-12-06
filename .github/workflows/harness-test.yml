@@ -1,0 +1,19 @@
+name: harness-test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Git 사용자 설정(시험이 임시 저장소에 커밋함)
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+          git config --global init.defaultBranch main
+      - name: 하네스 시험
+        run: .claude/scripts/harness-test.sh

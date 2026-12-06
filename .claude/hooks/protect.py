@@ -1,0 +1,483 @@
+"""PreToolUse 훅 본체 (protect.sh가 python3 -I로 실행). 프로젝트마다 다른 값은 .claude/harness.json에서 읽는다.
+
+막는 것 (exit 2 + stderr 사유):
+  1. 보호 파일 쓰기: harness.json의 protected, .env·.env.*(.env.example 제외), .claude/handoff/의 사용자지시.md·승인기록.md,
+     성공 기준 승인 뒤의 성공기준.md. 무인 실행(HARNESS_UNATTENDED=1)이면 하네스 파일도
+  2. 설계 확인 승인 전의 앱 코드 쓰기(harness.json의 app). 승인한 설계_요약.md가 바뀌었거나 요구 변경을 말했으면 다시 막는다
+  3. 서브에이전트 쓰기 범위 (harness.json의 scope. 공통 허용: .claude/state/reports/, 저장소 밖)
+  4. 작업을 지울 수 있는 Git 명령, DB 통째 삭제
+  5. .env 내용 출력
+
+Bash는 따옴표·heredoc·주석·줄 잇기를 해석해 명령 단위로 본다. 커밋 메시지나 grep 검색어 안의 글자는 검사하지 않는다.
+명령 치환 $(...)·`...` 안의 명령은 셸이 실행하므로 따로 본다(따옴표 "..."와 따옴표 없는 heredoc 안 포함). 폴더째 복사·옮기기(cp·mv)는 생길 파일마다 본다.
+따옴표 "..." 안의 명령 치환은 바깥 명령에서 자리표(SUBPH, $가 든 낱말)로 바꾼다. 안쪽 따옴표 때문에 바깥 명령을 잘못 끊지 않게 하려는 것이다.
+해석하지 못한 명령(따옴표가 맞지 않음 등)은 막는다.
+한계: 스크립트 파일 안에서 하는 쓰기, 명령 치환으로 만든 경로(rm "$(printf 경로)" 등)와 펼치지 못한 변수 경로, 꼬인 명령은 보지 못한다. 실수 방지용이다.
+예외가 나면 exit 1로 끝나고 protect.sh가 쓰기·명령을 막는다(읽기는 지나간다).
+"""
+import glob, hashlib, json, os, re, shlex, sys, unicodedata
+
+ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, ".claude", "scripts"))
+sys.dont_write_bytecode = True   # 프로젝트에 __pycache__를 만들지 않는다
+import harness_lib  # 쓰기 범위 판정(scope-check.sh와 같은 규칙)
+UNATTENDED = os.environ.get("HARNESS_UNATTENDED") == "1"
+with open(os.path.join(ROOT, ".claude/harness.json"), encoding="utf-8") as _f: CONF = json.load(_f)
+for _k in ("protected", "app", "scope"):
+    if _k not in CONF: raise KeyError(f"harness.json에 {_k}가 없습니다")
+
+def nfc(s): return unicodedata.normalize("NFC", s)
+
+def block(msg):
+    sys.stderr.write(f"차단(protect): {msg}\n"); sys.exit(2)
+
+def rel(path, cwd):
+    """저장소 루트 기준 상대 경로(NFC). 저장소 밖이면 None."""
+    if not path: return None
+    p = os.path.expandvars(os.path.expanduser(path))
+    if "$" in p: return None          # 펼칠 수 없는 변수 경로는 판정하지 않음(저장소 밖으로 봄)
+    if not os.path.isabs(p): p = os.path.join(cwd or ROOT, p)
+    p = os.path.normpath(p)
+    # 존재하는 가장 가까운 상위 폴더까지 실제 경로로(심볼릭 링크 해소)
+    head, tail = p, []
+    while head and not os.path.exists(head):
+        head, t = os.path.split(head); tail.insert(0, t)
+        if not t: break
+    real = os.path.normpath(os.path.join(os.path.realpath(head or "/"), *tail))
+    real, root = nfc(real), nfc(ROOT)
+    if real == root: return ""
+    if not real.startswith(root + os.sep): return None
+    return real[len(root) + 1:]
+
+def is_env_secret(r):
+    b = os.path.basename(r)
+    return (b == ".env" or b.startswith(".env.")) and not b.startswith(".env.example")
+
+HARNESS = ("CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json",
+           ".claude/harness.json", ".claude/hooks/", ".claude/scripts/", ".claude/agents/", ".claude/prompts/", ".claude/handoff/_양식.md")
+
+USERLOG, APPROVALS, GOALS, SUMMARY = (nfc(x) for x in
+    (".claude/handoff/사용자지시.md", ".claude/handoff/승인기록.md", "성공기준.md", "설계_요약.md"))
+KEEP = tuple(nfc(p).rstrip("/") for p in CONF["protected"])
+SCOPE = {k: tuple(nfc(x) for x in v) for k, v in CONF["scope"].items()}
+APP = tuple(nfc(x) for x in CONF["app"])
+
+def canon(s):
+    """'성공기준', '관문 0'처럼 쳐도 같은 이름으로 본다."""
+    k = re.sub(r"관문([0-3])", lambda m: "관문" + "⓪①②③"[int(m.group(1))], re.sub(r"\s+", "", unicodedata.normalize("NFC", s)))
+    return {x.replace(" ", ""): x for x in ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준")}.get(k, unicodedata.normalize("NFC", s).strip())
+
+def approvals():
+    """승인기록.md의 줄: - 시각 | 이름 | 승인 또는 취소 | 요약 해시 | 세션. 훅(record-user.sh)만 쓴다."""
+    out = {}
+    try:
+        with open(os.path.join(ROOT, APPROVALS), encoding="utf-8") as f: lines = f.read().splitlines()
+    except FileNotFoundError: return out
+    for x in lines:
+        c = [y.strip() for y in x.lstrip("- ").split("|")]
+        if x.startswith("- ") and len(c) >= 4: out[canon(c[1])] = (c[2], c[3])
+    return out
+
+def sha(r):
+    try:
+        with open(os.path.join(ROOT, r), "rb") as f: return hashlib.sha256(f.read()).hexdigest()[:16]
+    except FileNotFoundError: return "없음"
+
+def protected(r):
+    if r is None: return None
+    for k in KEEP:
+        if r == k or r.startswith(k + "/"): return f"원본 자료 {k}"
+    if is_env_secret(r): return "비밀 정보 파일(.env)"
+    if r == USERLOG: return "사용자 지시 기록(훅과 사용자만 씀)"
+    if r == APPROVALS: return "승인 기록(훅만 씀)"
+    if r == GOALS and approvals().get("성공 기준", ("",))[0] == "승인": return "승인된 성공 기준(더 고치지 않음)"
+    if UNATTENDED and any(r == h or (h.endswith("/") and r.startswith(h)) for h in map(nfc, HARNESS)):
+        return "하네스 파일(무인 실행 중에는 수정 금지)"
+    return None
+
+def is_app(r): return harness_lib.app_match(r, APP)
+
+def app_closed():
+    """앱 코드를 아직 쓰면 안 되는 이유. 써도 되면 None."""
+    st, h = approvals().get("설계 확인", ("", ""))
+    if st == "취소": return "요구가 바뀌었다고 하셨습니다. 바뀌는 곳을 보여 주고 다시 승인받으세요"
+    if st != "승인": return '아직 설계 확인 승인 전입니다. 사용자가 첫 줄에 "설계 확인 승인"이라고 쳐야 앱 코드를 쓸 수 있습니다'
+    if h != sha(SUMMARY): return "승인한 뒤에 설계_요약.md가 바뀌었습니다. 바뀐 부분을 보여 주고 다시 승인받으세요"
+    return None
+
+FIXED = KEEP + (USERLOG, APPROVALS, GOALS)
+
+def protected_inside(r):
+    """r을 통째로 지우거나 옮기면 함께 사라지는 보호 파일."""
+    if r is None: return None
+    pre = r + "/" if r else ""
+    for f in FIXED + (tuple(h.rstrip("/") for h in HARNESS) if UNATTENDED else ()):
+        if nfc(f) == r or nfc(f).startswith(pre): return f
+    top = os.path.join(ROOT, r)
+    if os.path.isdir(top):
+        for d, ds, fs in os.walk(top):
+            ds[:] = [x for x in ds if x not in {".git", *CONF.get("ignore", [])}]
+            for f in fs:
+                if is_env_secret(f): return os.path.relpath(os.path.join(d, f), ROOT)
+    return None
+
+def in_scope(agent, r, how=""): return harness_lib.scope_ok(agent, r, SCOPE, APP, how)
+
+def check_write(path, cwd, agent, how):
+    r = rel(path, cwd)
+    why = protected(r)
+    if why: block(f"{why}: {r} ({how})")
+    if not in_scope(agent, r, how):
+        block(f"{agent}의 쓰기 범위 밖입니다: {r} ({how}). {harness_lib.scope_desc(agent, SCOPE)}")
+    if is_app(r):
+        why = app_closed()
+        if why: block(f"{why}: {r} ({how})")
+
+# ---------- Bash 해석 ----------
+SUBPH = "$SUBST_"   # 따옴표 안 명령 치환의 자리표. $가 있어 rel()이 경로로 판정하지 않는다(치환 결과를 모르는 것은 전과 같다)
+DELIM = re.compile(r"<<(-?)[ \t]*(?:'([A-Za-z_][^'\n]*)'|\"([A-Za-z_][^\"\n]*)\"|(\\?)([A-Za-z_][A-Za-z0-9_.-]*))")
+
+def clean(cmd, subs=None, init=None):
+    """heredoc 본문과 주석을 지우고 줄 잇기(역슬래시+줄바꿈)를 붙인다(다른 줄바꿈은 둔다). 따옴표·$(...) 상태를 여러 줄에 걸쳐 따라간다.
+    주석은 따옴표 밖에서 낱말 처음에 오는 #부터 줄 끝까지다. heredoc은 끝 줄(정확히 같은 줄)을 찾았을 때만 본문을 지운다(못 찾으면 명령으로 본다).
+    subs에는 셸이 실행하는 명령 치환 $(...)·`...`의 안쪽 글을 모은다(따옴표 "..." 안, 따옴표 없는 heredoc 본문 안 포함). check_bash가 따로 검사한다."""
+    out, st, starts, pend, i, n = [], list(init or []), [], [], 0, len(cmd)
+    marks = []   # $( 마다 (out의 위치, 따옴표 안에서 열렸는지)
+    note = (lambda s: subs.append(s)) if subs is not None else (lambda s: None)
+    while i < n:
+        c, top = cmd[i], (st[-1] if st else "(")
+        if top == "'":
+            out.append(c); i += 1
+            if c == "'": st.pop()
+            continue
+        if top == "$'":
+            if c == "\\" and i + 1 < n: out.append(cmd[i:i + 2]); i += 2; continue
+            out.append(c); i += 1
+            if c == "'": st.pop()
+            continue
+        if c == "\\" and cmd.startswith("\n", i + 1): i += 2; continue          # 줄 잇기
+        if c == "`":                                                            # `...` 명령 치환
+            k = i + 1
+            while k < n and cmd[k] != "`": k += 2 if cmd[k] == "\\" else 1
+            note(cmd[i + 1:k]); out.append(SUBPH if top in ('"', "H") else cmd[i:k + 1]); i = k + 1; continue
+        if cmd.startswith("$(", i):
+            marks.append((len(out), top in ('"', "H"))); out.append("$("); st.append("$("); starts.append(i + 2); i += 2; continue
+        if top in ('"', "H"):                                                   # H = 따옴표 없는 heredoc 본문
+            if c == "\\" and i + 1 < n: out.append(cmd[i:i + 2]); i += 2; continue
+            out.append(c); i += 1
+            if c == '"' and top == '"': st.pop()
+            continue
+        # 명령 자리 (맨 바깥, (...), $(...))
+        if c == "\\" and i + 1 < n: out.append(cmd[i:i + 2]); i += 2; continue
+        if cmd.startswith("$'", i): out.append("$'"); st.append("$'"); i += 2; continue
+        if c in "'\"": out.append(c); st.append(c); i += 1; continue
+        if c == "(": out.append(c); st.append("("); i += 1; continue
+        if c == ")":
+            out.append(c); i += 1
+            if st and st[-1] in ("(", "$("):
+                if st.pop() == "$(":
+                    note(cmd[starts.pop():i - 1])
+                    at, quoted = marks.pop()
+                    if quoted: del out[at:]; out.append(SUBPH)
+            continue
+        if c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()<>"):
+            k = cmd.find("\n", i); i = n if k < 0 else k; continue
+        if cmd.startswith("<<<", i): out.append("<<<"); i += 3; continue       # here-string은 heredoc이 아니다
+        if cmd.startswith("<<", i):
+            m = DELIM.match(cmd, i)
+            if m:
+                quoted = bool(m.group(2) or m.group(3) or m.group(4))
+                pend.append((m.group(1) == "-", m.group(2) or m.group(3) or m.group(5), quoted)); out.append(m.group(0)); i = m.end(); continue
+        if c == "\n" and pend:
+            out.append(c); i += 1
+            for tabs, word, quoted in pend:
+                k, found = i, False
+                while k < n:
+                    e = cmd.find("\n", k); line = cmd[k:n if e < 0 else e]
+                    if (line.lstrip("\t") if tabs else line) == word: found = True; break
+                    k = n if e < 0 else e + 1
+                if found:
+                    if not quoted: clean(cmd[i:k], subs, ["H"])                  # 따옴표 없는 heredoc 본문의 $(...)는 실행된다
+                    e = cmd.find("\n", k); i = n if e < 0 else e + 1
+            pend = []
+            continue
+        out.append(c); i += 1
+    return "".join(out)
+
+SEPS = {";", "&&", "||", "|", "&", "\n", "|&", ";;"}
+REDIR = {">", ">>", ">|", "&>", "&>>", "1>", "2>", "1>>", "2>>"}
+
+def tokenize(cmd, subs=None):
+    lex = shlex.shlex(clean(cmd, subs).replace("\n", " ; "), posix=True, punctuation_chars=";&|<>")
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        return list(lex)
+    except ValueError:
+        return None
+
+def segments(tokens):
+    seg = []
+    for t in tokens:
+        if t in SEPS:
+            if seg: yield seg
+            seg = []
+        else:
+            seg.append(t)
+    if seg: yield seg
+
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+KEYWORDS = {"do", "then", "else", "if", "elif", "while", "until", "!", "{", "(", "time", "command", "sudo"}
+
+def subst(tokens):
+    """같은 명령 안의 단순 대입(p=값)만 펼친다. $(...)나 for의 변수는 펼치지 못한다(한계)."""
+    vals, out, head = {}, [], True
+    for t in tokens:
+        t = re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: vals.get(m.group(1), m.group(0)), t)
+        if t in SEPS: head = True
+        elif head and t in ("export", "local", "readonly") or t in KEYWORDS: pass
+        elif head and ASSIGN.match(t):
+            k, v = t.split("=", 1); vals[k] = v
+        else: head = False
+        out.append(t)
+    return out
+PRINTERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "rg", "awk", "bat", "strings", "xxd", "od", "nl", "diff"}
+WRITERS = {"rm", "mv", "cp", "tee", "truncate", "touch", "mkdir", "ln", "install", "dd", "rmdir", "unlink", "chmod"}
+
+DOCKERS = {"docker", "docker-compose", "podman", "podman-compose"}
+# docker·podman·compose의 하위 명령. 전역 옵션의 값(소켓 주소 등)은 이 목록에 없으므로 건너뛴다
+SUBS = set("""attach build builder buildx commit compose config container context cp create diff down events exec export generate healthcheck
+ history image images import info init inspect kill kube load login logout logs ls machine manifest network node pause play plugin pod port
+ ps pull push restart rm rmi run save scale search secret service stack start stats stop swarm system tag top trust unpause up update
+ version volume wait watch alpha""".split())
+
+# 값을 받는 전역 옵션(docker·podman·compose). 값이 run 같은 하위 명령 이름이어도 하위 명령으로 보지 않는다
+VALOPT = set("""-c --context -H --host --config -l --log-level --tlscacert --tlscert --tlskey --url --connection --identity --root --runroot
+ --storage-driver --storage-opt --cgroup-manager --events-backend --network-cmd-path --module --ssh --tmpdir --volumepath --imagestore
+ --runtime --conmon --hooks-dir --registries-conf -p --project-name -f --file --env-file --project-directory --profile --ansi --parallel
+ --progress""".split())
+
+def sub_of(args):
+    """전역 옵션과 그 값을 건너뛴 (하위 명령, 나머지). 모르는 옵션의 값(낱말)은 하위 명령 목록에 없으면 건너뛴다."""
+    skip = False
+    for k, x in enumerate(args):
+        if skip: skip = False; continue
+        if x in VALOPT: skip = True; continue
+        if x.startswith("-"): continue
+        if x in SUBS: return x, list(args[k + 1:])
+    return "", []
+
+def volume_kill(name, args):
+    """볼륨을 지우는 docker·podman·compose 명령이면 그 이름. exec·run 뒤의 인자는 보지 않는다(하위 명령 자리로만 판정)."""
+    sub, rest = sub_of(args)
+    compose = name.endswith("-compose")
+    if not compose and sub == "compose": compose = True; sub, rest = sub_of(rest)
+    vflag = lambda xs: any(x in ("-v", "--volumes") or x.startswith("--volumes=") or re.fullmatch(r"-[A-Za-z]*v[A-Za-z]*", x) for x in xs)
+    if compose: return f"compose {sub} -v" if sub in ("down", "rm") and vflag(rest) else None
+    if sub == "container": sub, rest = sub_of(rest)
+    if sub == "rm" and vflag(rest): return "rm -v (컨테이너의 익명 볼륨도 지움)"
+    if sub == "volume":
+        v = next((x for x in rest if not x.startswith("-")), "")
+        return f"volume {v}" if v in ("rm", "remove", "prune") else None
+    if sub == "system" and rest[:1] == ["prune"] and any(x == "--volumes" or x.startswith("--volumes=") for x in rest): return "system prune --volumes"
+    if sub == "system" and rest[:1] == ["reset"]: return "system reset (볼륨까지 모두 지움)"
+    return None
+
+def landing(srcs, dest, cwd, cap=20000):
+    """cp·mv가 실제로 쓰게 될 파일 경로(절대 경로). 폴더를 통째로 복사하면 안의 파일마다, 대상이 폴더면 그 안의 이름으로.
+    cap개를 넘으면 다 보지 못한 것이므로 막는다(조용히 통과시키지 않음)."""
+    absp = lambda x: os.path.normpath(os.path.join(cwd or ROOT, os.path.expanduser(x)))
+    d, out = absp(dest), []
+    multi = len(srcs) > 1 or dest.endswith("/") or os.path.isdir(d)
+    for s in srcs:
+        if "$" in s: continue
+        for sp in (glob.glob(absp(s)) if any(ch in s for ch in "*?[") else [absp(s)]):
+            if not os.path.exists(sp): continue
+            names = [""] if s.rstrip("/").endswith("/.") or s == "." else [os.path.basename(sp)] + ([""] if s.endswith("/") else [])
+            for nm in names:
+                base = os.path.join(d, nm) if multi and nm else d
+                if os.path.isdir(sp):
+                    for dd, ds, fs in os.walk(sp, followlinks=True):
+                        ds[:] = [x for x in ds if x != ".git"]
+                        for f in fs:
+                            out.append(os.path.join(base, os.path.relpath(os.path.join(dd, f), sp)))
+                            if len(out) >= cap: block(f"복사·옮길 파일이 {cap}개를 넘어 다 보지 못했습니다: {s}. 폴더를 나눠서 하세요")
+                else: out.append(os.path.join(d, os.path.basename(sp)) if multi else d)
+    return out
+
+def check_bash(cmd, cwd, agent, depth=0):
+    subs = []
+    tokens = tokenize(cmd, subs)
+    if tokens is None:  # 따옴표가 안 닫힌 등: 무엇을 하는지 모르므로 막는다
+        block("명령을 해석하지 못했습니다(따옴표가 맞지 않음). 주석의 따옴표를 빼거나 명령을 나눠서 다시 치세요")
+    cur_cwd, seen = cwd, [cwd]
+    stack = []                                   # (명령 ...) 묶음: 안에서 한 cd는 밖에 남지 않는다
+    for seg in segments(subst(tokens)):
+        seg = list(seg)
+        while seg and seg[0].startswith("("):
+            stack.append(cur_cwd); seg[0] = seg[0][1:]
+            if not seg[0]: seg.pop(0)
+        closes = 0
+        while seg and stack and closes < len(stack) and seg[-1].endswith(")") and seg[-1].count(")") > seg[-1].count("("):
+            closes += 1; seg[-1] = seg[-1][:-1]
+            if not seg[-1]: seg.pop()
+        cur_cwd = check_segment(seg, cur_cwd, agent); seen.append(cur_cwd)
+        for _ in range(closes): cur_cwd = stack.pop()
+    if depth < 4:                                # 명령 치환 안의 명령도 같은 검사를 받는다. 어느 cd 뒤에서 도는지 모르므로 지나간 폴더마다 본다
+        for s in subs:
+            if s.strip():
+                for c in dict.fromkeys(seen): check_bash(s, c, agent, depth + 1)
+
+def check_segment(seg, cur_cwd, agent):
+    # 리다이렉트 대상 (seg 어디에 있든)
+    words = []
+    i = 0
+    while i < len(seg):
+        t = seg[i]
+        if t in REDIR or (t.endswith(">") and t.rstrip(">").isdigit()):
+            if i + 1 < len(seg): check_write(seg[i + 1], cur_cwd, agent, "리다이렉트")
+            i += 2; continue
+        if t in ("<", "<<", "<<<"):
+            r = rel(seg[i + 1], cur_cwd) if t == "<" and i + 1 < len(seg) else None
+            if r is not None and is_env_secret(r): block(f".env를 입력으로 넣지 않습니다(값이 로그에 남음): {r}")
+            i += 2; continue
+        words.append(t); i += 1
+    while words and (ASSIGN.match(words[0]) or words[0] in KEYWORDS): words.pop(0)
+    if not words: return cur_cwd
+    name = os.path.basename(words[0])
+    args = words[1:]
+    low = " ".join(words).lower()
+
+    if name == "cd" and args:
+        nxt = args[0] if os.path.isabs(args[0]) else os.path.join(cur_cwd or ROOT, args[0])
+        return os.path.normpath(os.path.expanduser(nxt))
+
+    # DB 통째 삭제
+    if re.search(r"drop\s+(database|schema)\b", low) or "flywayclean" in low.replace(" ", ""):
+        block(f"DB를 지우는 명령입니다: {' '.join(words)}")
+    if name in DOCKERS:
+        why = volume_kill(name, args)
+        if why: block(f"DB 볼륨을 지우는 명령입니다({why}). 같은 결과를 내는 다른 명령으로도 하지 말고, 사용자에게 `!`로 직접 쳐 달라고 하세요")
+
+    if name == "git":
+        a = list(args)
+        while a and a[0].startswith("-"):              # git -C dir / -c k=v
+            opt = a.pop(0)
+            if opt in ("-C", "-c") and a: a.pop(0)
+        if not a: return cur_cwd
+        sub, rest = a[0], a[1:]
+        if sub == "stash" and (not rest or rest[0] not in ("list", "show")):
+            block("git stash는 커밋 안 된 작업을 치웁니다. 사용자 확인 없이 쓰지 않습니다")
+        if sub == "clean" and not any(x in ("-n", "--dry-run") for x in rest):
+            block("git clean은 추적 안 된 파일을 지웁니다")
+        if sub == "reset" and "--hard" in rest:
+            block("git reset --hard는 작업을 지웁니다")
+        if sub == "restore":
+            opts = [x for x in rest if x.startswith("-")]
+            if not (opts and all(o in ("--staged", "-S") for o in opts)):   # --staged만이면 스테이징 취소라 안전
+                block("git restore는 커밋 안 된 수정을 버립니다. 사용자 확인 없이 쓰지 않습니다")
+        if sub == "checkout":
+            ops = [x for x in rest if not x.startswith("-")]
+            if "--" in rest or any(p in (".", ":/", "*") or os.path.exists(os.path.join(cur_cwd or ROOT, p)) for p in ops):
+                block("git checkout으로 파일을 되돌리면 커밋 안 된 수정이 사라집니다. 브랜치 이동·생성만 허용")
+        if sub == "push" and any(x in ("-f", "--force", "--force-with-lease") or x.startswith("--force") for x in rest):
+            block("강제 push는 하지 않습니다")
+        if agent and sub in ("commit", "merge", "rebase", "pull", "am", "apply", "cherry-pick", "revert", "push", "reset", "tag", "switch", "branch"):
+            if not (sub == "branch" and (not rest or rest[0] in ("--list", "-l", "-a", "-r", "--show-current"))):
+                block(f"서브에이전트({agent})는 git {sub}을 하지 않습니다. Git은 메인 세션이 합니다")
+        if sub == "rm":
+            for p in rest:
+                if not p.startswith("-"): check_write(p, cur_cwd, agent, "git rm")
+        return cur_cwd
+
+    # python -c / perl -e 안에서 보호 경로를 여는 경우 (글자 검사, 실수 방지용)
+    if re.match(r"python[0-9.]*$|perl$|node$|ruby$", name) and any(x in ("-c", "-e") for x in args):
+        code = " ".join(args)
+        if re.search(r"(open\([^)]*,\s*['\"][wax+]|\.write|write_text|write_bytes|unlink|remove|rmtree|rename|truncate)", code) and \
+           (re.search(r"(\.env\b(?!\.example)|사용자지시|승인기록)", nfc(code)) or any(k in nfc(code) for k in KEEP)):
+            block("인라인 코드가 보호 경로를 쓰거나 지우는 것으로 보입니다")
+
+    # .env 내용 출력
+    if name in PRINTERS or (name == "sed" and not any(x.startswith("-i") for x in args)):
+        for p in args:
+            r = rel(p, cur_cwd)
+            if r is not None and is_env_secret(r):
+                block(f".env 내용을 출력하지 않습니다(실행 로그에 비밀번호가 남음): {r}")
+
+    # 환경변수 전체 출력 (.env를 불러온 뒤면 비밀번호가 로그에 남음)
+    if (name in ("env", "printenv") and not [x for x in args if not x.startswith("-") and "=" not in x]) \
+       or (name in ("export", "declare", "typeset") and any(x in ("-p", "-x", "-px") for x in args) and len(args) <= 1) \
+       or (name == "set" and not args):
+        block('환경변수 전체를 출력하지 않습니다(비밀번호가 로그에 남음). 설정 여부만 보세요: [ -n "$DB_URL" ] && echo 설정됨')
+    SECRET = re.compile(r"(PASS|SECRET|TOKEN|KEY)", re.I)
+    if (name == "printenv" and any(SECRET.search(x) for x in args)) or \
+       (name in ("echo", "printf") and any(re.search(r"\$\{?[A-Za-z0-9_]*(PASS|SECRET|TOKEN|KEY)", x, re.I) for x in args)):
+        block('비밀 값은 출력하지 않습니다. 설정 여부만 보세요: [ -n "$DB_PASSWORD" ] && echo 설정됨')
+
+    # 파일을 바꾸는 명령
+    targets = []
+    if name in ("sed", "perl") and any(x.startswith("-i") or x in ("-pi", "-pie") for x in args):
+        ops, skip, has_expr = [], False, False
+        for x in args:
+            if skip: skip = False; continue
+            if x in ("-e", "-f", "--expression", "--file"): skip = True; has_expr = True; continue
+            if x.startswith("-"):
+                if name == "perl" and x.endswith("e") and not x.startswith("-i"): skip = True; has_expr = True
+                continue
+            if x: ops.append(x)                          # macOS `sed -i ''`의 빈 인자는 건너뜀
+        targets = ops if has_expr else ops[1:]           # -e가 없으면 첫 인자는 식
+    elif name == "find" and any(x in ("-delete", "-exec", "-execdir", "-ok") for x in args):
+        targets = []
+        for x in args:
+            if x.startswith("-") or x in ("(", "!"): break
+            targets.append(x)
+    elif name == "tar" and any("x" in x.lstrip("-") for x in args[:1]) or (name == "tar" and "-x" in args):
+        targets = [args[k + 1] for k, x in enumerate(args) if x in ("-C", "--directory") and k + 1 < len(args)] or [cur_cwd or ROOT]
+    elif name == "unzip" and not any(x in ("-l", "-t", "-v", "-Z", "-Z1", "-p") for x in args):
+        targets = [args[k + 1] for k, x in enumerate(args) if x == "-d" and k + 1 < len(args)] or [cur_cwd or ROOT]
+    elif name == "cp" or name == "install" or name == "ln":
+        ops = [x for x in args if not x.startswith("-")]
+        targets = ops[-1:]                               # 원본에서 복사(읽기)는 허용
+    elif name == "dd":
+        targets = [x[3:] for x in args if x.startswith("of=")]
+    elif name in WRITERS:
+        targets = [x for x in args if not x.startswith("-")]
+        if name == "chmod": targets = targets[1:]
+    for p in targets:
+        check_write(p, cur_cwd, agent, name)
+    if name in ("cp", "mv"):                         # 폴더째 복사·옮기기: 실제로 생길 파일마다 본다
+        ops = [x for x in args if not x.startswith("-")]
+        if len(ops) >= 2:
+            for p in landing(ops[:-1], ops[-1], cur_cwd): check_write(p, cur_cwd, agent, name)
+    if name in ("rm", "mv", "rmdir", "unlink") or (name == "find" and targets and "-delete" in args):
+        for p in (targets[:-1] if name == "mv" else targets):
+            inside = protected_inside(rel(p, cur_cwd))
+            if inside: block(f"이 폴더를 지우거나 옮기면 보호 파일이 함께 사라집니다: {inside} ({name} {p})")
+    return cur_cwd
+
+def main():
+    try:
+        d = json.load(sys.stdin)
+    except Exception:
+        block("훅이 받은 입력을 읽지 못해 막습니다")
+    if not isinstance(d, dict) or not d.get("tool_name"): block("훅이 받은 입력에 도구 이름이 없어 막습니다")
+    tool = d.get("tool_name", "")
+    ti = d.get("tool_input", {}) or {}
+    cwd = d.get("cwd") or ROOT
+    agent = d.get("agent_type") or ""
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        check_write(ti.get("file_path") or ti.get("notebook_path"), cwd, agent, tool)
+    elif tool == "Read":
+        r = rel(ti.get("file_path"), cwd)
+        if r is not None and is_env_secret(r):
+            block(f".env는 읽지 않습니다(값이 로그에 남음). 필요한 변수 이름은 .env.example을 보세요: {r}")
+    elif tool == "Grep":
+        r = rel(ti.get("path"), cwd)
+        g = ti.get("glob") or ""
+        if (r is not None and is_env_secret(r)) or re.search(r"(^|[/{,*])\.env(\*|\.(?!example)|$|[},])", g):
+            block(".env 내용을 검색하지 않습니다(값이 로그에 남음)")
+    elif tool == "Bash":
+        check_bash(ti.get("command", ""), cwd, agent)
+    sys.exit(0)
+
+main()
