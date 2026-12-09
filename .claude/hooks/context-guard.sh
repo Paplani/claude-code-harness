@@ -48,8 +48,27 @@ if [[ -n "$AGENT" ]]; then
              | .message.usage | ((.input_tokens//0)+(.cache_read_input_tokens//0)+(.cache_creation_input_tokens//0))' 2>/dev/null | tail -n 1)"
   [[ "$ATOK" =~ ^[0-9]+$ ]] || exit 0
   ALIM="${CTX_AGENT_TOKENS:-200000}"; AT="$(jq -r '.agent_type // "?"' <<<"$INPUT")"
+  AMODEL="$(tail -n 200 "$ATP" 2>/dev/null | jq -r 'select(.type=="assistant" and .message.model != null) | .message.model' 2>/dev/null | tail -n 1)"
+  AEFFORT="$(tail -n 200 "$ATP" 2>/dev/null | jq -r 'select(.type=="assistant") | (.effort // .message.effort // empty)' 2>/dev/null | tail -n 1)"
+  [[ -n "$AEFFORT" ]] || AEFFORT="${CLAUDE_CODE_EFFORT_LEVEL:-${RUN_EFFORT:-}}"
+  # 대시보드용 현재 작업 요약(파일명 또는 명령 첫 낱말만, .env·비밀 패턴은 비움)
+  ATARGET="$(jq -r '(.tool_input.file_path // .tool_input.path // .tool_input.pattern // empty)' <<<"$INPUT")"
+  if [[ -n "$ATARGET" ]]; then
+    ATARGET="$(basename -- "$ATARGET" 2>/dev/null || echo "")"
+    [[ "$ATARGET" == .env* || "$ATARGET" == *secret* || "$ATARGET" == *key* ]] && ATARGET=""
+  elif [[ "$TOOL" == "Bash" && -n "$CMD" ]]; then
+    ATARGET="$(awk '{print $1}' <<<"$CMD" | xargs basename 2>/dev/null || echo "")"
+  fi
   AD="$ROOT/.claude/state/ctx/agents"; mkdir -p "$AD" "$ROOT/.claude/state/logs"
-  printf '{"agent":"%s","type":"%s","session":"%s","tokens":%s,"at":"%s"}\n' "$AGENT" "$AT" "$SID" "$ATOK" "$(date '+%Y-%m-%dT%H:%M:%S%z')" > "$AD/$AGENT.json"
+  jq -nc --arg agent "$AGENT" --arg type "$AT" --arg session "$SID" --argjson tokens "$ATOK" \
+    --arg at "$(date '+%Y-%m-%dT%H:%M:%S%z')" --arg model "${AMODEL:-}" --arg effort "${AEFFORT:-}" \
+    --arg tool "${TOOL:-}" --arg target "${ATARGET:-}" \
+    '{agent:$agent,type:$type,session:$session,tokens:$tokens,at:$at}
+     + (if $model != "" then {model:$model} else {} end)
+     + (if $effort != "" then {effort:$effort} else {} end)
+     + (if $tool != "" then {tool:$tool} else {} end)
+     + (if $target != "" then {target:$target} else {} end)' \
+    > "$AD/$AGENT.json"
   (( ATOK >= ALIM )) || exit 0
   STEP=$(( (ATOK - ALIM) / 20000 )); LAST="$(cat "$AD/$AGENT.warned" 2>/dev/null || echo -1)"
   (( STEP > LAST )) || exit 0
@@ -75,7 +94,13 @@ if [[ "$TOOL" == "Bash" ]] && [[ "$CMD" =~ git([[:space:]]+-C[[:space:]]+[^[:spa
 fi
 
 NOW="$(date '+%Y-%m-%dT%H:%M:%S%z')"
-printf '{"session_id":"%s","tokens":%s,"at":"%s"}\n' "$SID" "$TOKENS" "$NOW" > "$STATE/$SID.json"
+MMODEL="$(tail -n 400 "$TP" 2>/dev/null | jq -r 'select(.type=="assistant" and .isSidechain != true and .message.model != null) | .message.model' 2>/dev/null | tail -n 1)"
+MEFFORT="$(tail -n 400 "$TP" 2>/dev/null | jq -r 'select(.type=="assistant" and .isSidechain != true) | (.effort // .message.effort // empty)' 2>/dev/null | tail -n 1)"
+[[ -n "$MEFFORT" ]] || MEFFORT="${CLAUDE_CODE_EFFORT_LEVEL:-${RUN_EFFORT:-}}"
+jq -nc --arg session_id "$SID" --argjson tokens "$TOKENS" --arg at "$NOW" \
+  --arg model "${MMODEL:-}" --arg effort "${MEFFORT:-}" \
+  '{session_id:$session_id,tokens:$tokens,at:$at} + (if $model != "" then {model:$model} else {} end) + (if $effort != "" then {effort:$effort} else {} end)' \
+  > "$STATE/$SID.json"
 printf '{"at":"%s","tokens":%s,"tool":"%s","commit":%s}\n' "$NOW" "$TOKENS" "$TOOL" "$COMMIT" >> "$STATE/$SID.jsonl"
 EVENTS="$ROOT/.claude/state/logs/ctx-events.log"
 event() {  # 시각 | 세션 | 토큰 | 사건 | 작업 트리 변경 수(0이면 커밋된 상태)
