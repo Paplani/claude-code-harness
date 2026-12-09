@@ -22,7 +22,14 @@ if not bad:
         if not isinstance(k, str) or k.startswith(("/", "~")) or ".." in k.split("/") or k in ("", ".", "./"): bad.append(f"저장소 안의 상대 경로로 적으세요: {k!r}")
     for k in c["protected"]:
         if isinstance(k, str) and not os.path.exists(P(k)): bad.append(f"보호할 폴더가 없습니다: {k}")
-        if any(isinstance(a, str) and (a.rstrip('/') + '/').startswith(k.rstrip('/') + '/') for a in c["app"]): bad.append(f"보호 폴더와 앱 폴더가 겹칩니다: {k}")
+        if isinstance(k, str):
+            kp = k.rstrip('/') + '/'
+            if any(isinstance(a, str) and ((a.rstrip('/') + '/').startswith(kp) or kp.startswith(a.rstrip('/') + '/')) for a in c["app"]):
+                bad.append(f"보호 폴더와 앱 폴더가 겹칩니다: {k}")
+            parts = [p for p in k.rstrip('/').split('/') if p]
+            for ig in c["ignore"]:
+                if isinstance(ig, str) and ig.rstrip('/') in parts:
+                    bad.append(f"ignore의 {ig!r}가 보호 폴더({k})를 가립니다. protect.py가 내부 비밀 파일을 보지 못합니다")
     if not c["screen"] and "frontend-dev" in c["scope"]: bad.append("화면이 없으면 scope에서 frontend-dev를 빼세요")
     for a in ("backend-dev", "qa"):
         if a not in c["scope"]: bad.append(f"scope에 {a}가 없습니다")
@@ -41,6 +48,11 @@ if not bad:
         for k, v in tb.items():
             if k not in c["scope"]: bad.append(f"test_by의 {k}는 scope에 없는 담당입니다")
             if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v): bad.append(f"test_by의 {k}는 명령 글자의 목록으로 적으세요")
+    prof = c.get("profile", "full")
+    if prof not in ("full", "lite"): bad.append(f"profile은 full 또는 lite여야 합니다: {prof!r}")
+    rskip = c.get("review_skip", [])
+    if not isinstance(rskip, list) or not all(x in ("codex", "agy", "claude") for x in rskip):
+        bad.append("review_skip은 codex·agy·claude 중 건너뛸 목록으로 적으세요")
 if bad: print("\n".join("- " + x for x in bad)); sys.exit(1)
 print("harness.json 확인: 정상")
 if mode == "--check": sys.exit(0)
@@ -49,10 +61,13 @@ al = s["permissions"]["allow"]
 for x in c["allow"]:
     if x not in al: al.append(x)
 with open(P(".claude/settings.json"), "w", encoding="utf-8") as f: json.dump(s, f, ensure_ascii=False, indent=2); f.write("\n")
-gi = open(P(".gitignore"), encoding="utf-8").read().splitlines()
+gi_path = P(".gitignore")
+gi = open(gi_path, encoding="utf-8").read().splitlines() if os.path.exists(gi_path) else []
 add = [x + "/" for x in c["ignore"] if x + "/" not in gi and x not in gi]
 if add:
-    with open(P(".gitignore"), "a", encoding="utf-8") as f: f.write("\n".join(add) + "\n")
+    with open(gi_path, "a", encoding="utf-8") as f:
+        if gi and open(gi_path, "rb").read()[-1:] != b"\n": f.write("\n")
+        f.write("\n".join(add) + "\n")
 os.makedirs(P(".claude/state/reports"), exist_ok=True)
 if not os.path.exists(P(".claude/state/status")): open(P(".claude/state/status"), "w").write("GATE\n하네스 확인 — 새 세션에서 훅 확인\n")
 print(f"허용 명령 {len(c['allow'])}개, Git 제외 {len(add)}개 적용")

@@ -16,9 +16,9 @@
 # 말머리 없는 옛 기록은 decisions-index.tsv(줄 번호·종류·주제)로 주제를 붙인다. 원본은 고치지 않는다.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-exec python3 -I - "$ROOT" "${1:-}" "${2:-}" <<'PYEOF'
+exec python3 -I - "$ROOT" "${1:-}" "${2:-}" "${3:-}" <<'PYEOF'
 import json, os, re, subprocess, sys, time, unicodedata
-root, mode, head = sys.argv[1:4]
+root, mode, head, extra = sys.argv[1:5]
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 LIMIT, HARD, MUST, HAND, HANDMAX, PAGES = 9000, 9500, 7500, 3500, 4500, 2
 IDX = ".claude/state/decisions-index.tsv"
@@ -184,15 +184,16 @@ def cut(lines, room, path):
 join = lambda pairs: "\n".join(x for _, x in pairs)
 def t_words(p): return join([(n, f"{n}  {x}") for n, x in p])
 def t_conds(p): return join(p)
-def paged():
+def paged(pairs=None):
     """조건과 실패를 줄을 끊지 않고 나눈다 → (글마다 줄 목록, 들어가지 못한 줄)."""
+    src = cpairs if pairs is None else pairs
     out, i = [], 0
     for _ in range(PAGES):
         got, used = [], 0
-        while i < len(cpairs) and used + size(cpairs[i][1]) + 1 <= LIMIT - 400:
-            got.append(cpairs[i]); used += size(cpairs[i][1]) + 1; i += 1
+        while i < len(src) and used + size(src[i][1]) + 1 <= LIMIT - 400:
+            got.append(src[i]); used += size(src[i][1]) + 1; i += 1
         out.append(got)
-    return out, cpairs[i:]
+    return out, src[i:]
 cpairs = [(r.n, f"- L{r.n} {'' if r.own else f'[{r.kind}] '}{r.body}") for r in conds]
 
 # --- 대조할 것: 앞 세션이 새로 쓴 인용, 거둔 줄, 반영했다고 한 긴 말 ---
@@ -291,16 +292,30 @@ def the_map():
     return "\n".join([MT] + full + end), "\n".join([MT] + ([" · ".join(short)] if short else []) + end)
 
 if mode == "conds":
-    pg, rest = paged()
     agent = bool(re.fullmatch(r"a\d", head))
     i = int(head[1:]) - 1 if agent else int(head) - 2 if head.isdigit() else -1
     if not 0 <= i < PAGES: print(f"사용법: records.sh conds 2~{PAGES + 1} 또는 a1~a{PAGES}", file=sys.stderr); sys.exit(2)
+    # 서브에이전트는 역할과 무관한 주제(기본: backend-dev는 화면, frontend-dev는 서버)를 빼서 토큰을 아낀다.
+    # harness.json의 agent_exclude_topics로 프로젝트마다 바꿀 수 있다. 주제 없는 옛 기록과 공통 주제는 항상 보낸다.
+    use_pairs, skipped_n, excl = cpairs, 0, set()
+    if agent and extra:
+        try: cfg_ex = json.loads(read(".claude/harness.json") or "{}").get("agent_exclude_topics")
+        except Exception: cfg_ex = None
+        ex_map = cfg_ex if isinstance(cfg_ex, dict) else {"backend-dev": ["화면"], "frontend-dev": ["서버"]}
+        excl = {nfc(str(x)).replace(" ", "") for x in (ex_map.get(extra) or [])}
+        if excl:
+            kept = [r for r in conds if not r.topic or r.topic not in excl]
+            skipped_n = len(conds) - len(kept)
+            use_pairs = [(r.n, f"- L{r.n} {'' if r.own else f'[{r.kind}] '}{r.body}") for r in kept]
+    pg, rest = paged(use_pairs)
     out = [f"=== 지킬 조건과 실패한 방법 · 시작글 {i + 2}/{PAGES + 1} (decisions.md의 줄 번호. 글자 그대로) ==="]
     if agent:
         out = [f"=== 지킬 조건과 실패한 방법 · 에이전트용 {i + 1}/{PAGES} (decisions.md의 줄 번호. 글자 그대로) ===",
                f"맡은 일과 관련된 것을 지키세요. 1/{PAGES}과 {PAGES}/{PAGES} 가운데 안 보이는 것이 있으면 일하기 전에 .claude/scripts/records.sh conds a1, a2로 읽고 보고하세요. 맡은 일이 조건과 어긋나면 그 일은 하지 말고 메인에 알리세요."]
+        if skipped_n and i == 0:
+            out.append(f"(토큰 절약: {extra}와 무관한 주제({', '.join(sorted(excl))}) {skipped_n}줄 제외. 전체 보기: .claude/scripts/records.sh conds a1)")
     if rest and i == PAGES - 1: out.append(f"!! 자리가 모자라 {len(rest)}줄이 빠졌습니다. 일하기 전에 {D}의 L{rest[0][0]}부터 조건과 실패를 읽고 사용자에게 알리세요.")
-    out.append(t_conds(pg[i]) or ("없음" if not cpairs else "이 글에 더 적을 것이 없습니다."))
+    out.append(t_conds(pg[i]) or ("없음" if not use_pairs else "이 글에 더 적을 것이 없습니다."))
     print("\n".join(out)); sys.exit(0)
 if mode == "start":
     one, warn, less = must_one(prev()), [], []

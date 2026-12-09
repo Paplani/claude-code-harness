@@ -54,13 +54,16 @@ def is_env_secret(r):
     return (b == ".env" or b.startswith(".env.")) and not b.startswith(".env.example")
 
 HARNESS = ("CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json",
-           ".claude/harness.json", ".claude/hooks/", ".claude/scripts/", ".claude/agents/", ".claude/prompts/", ".claude/handoff/_양식.md")
+           ".claude/harness.json", ".claude/docs/", ".claude/hooks/", ".claude/scripts/", ".claude/agents/", ".claude/prompts/",
+           ".claude/handoff/_양식.md", ".claude/handoff/_성공기준.md")
 
 USERLOG, APPROVALS, GOALS, SUMMARY = (nfc(x) for x in
     (".claude/handoff/사용자지시.md", ".claude/handoff/승인기록.md", "성공기준.md", "설계_요약.md"))
+DESIGN_DOCS = tuple(nfc(x) for x in ("설계.md", "설계_프로젝트구조.md", "설계_요약.md"))
 KEEP = tuple(nfc(p).rstrip("/") for p in CONF["protected"])
 SCOPE = {k: tuple(nfc(x) for x in v) for k, v in CONF["scope"].items()}
 APP = tuple(nfc(x) for x in CONF["app"])
+PROFILE = CONF.get("profile", "full")
 
 def canon(s):
     """'성공기준', '관문 0'처럼 쳐도 같은 이름으로 본다."""
@@ -97,6 +100,13 @@ def protected(r):
 
 def is_app(r): return harness_lib.app_match(r, APP)
 
+def design_closed():
+    """설계 문서를 아직 쓰면 안 되는 이유. 써도 되면 None."""
+    ap = approvals()
+    if ap.get("관문 ⓪", ("", ""))[0] == "승인" or ap.get("문제 확정", ("", ""))[0] == "승인":
+        return None
+    return '아직 관문 ⓪(문제 확정) 승인 전입니다. 사용자가 첫 줄에 "관문 ⓪ 승인"이라고 쳐야 설계 문서를 쓸 수 있습니다'
+
 def app_closed():
     """앱 코드를 아직 쓰면 안 되는 이유. 써도 되면 None."""
     st, h = approvals().get("설계 확인", ("", ""))
@@ -129,9 +139,13 @@ def check_write(path, cwd, agent, how):
     if why: block(f"{why}: {r} ({how})")
     if not in_scope(agent, r, how):
         block(f"{agent}의 쓰기 범위 밖입니다: {r} ({how}). {harness_lib.scope_desc(agent, SCOPE)}")
-    if is_app(r):
-        why = app_closed()
-        if why: block(f"{why}: {r} ({how})")
+    if PROFILE != "lite":
+        if r in DESIGN_DOCS:
+            why = design_closed()
+            if why: block(f"{why}: {r} ({how})")
+        if is_app(r):
+            why = app_closed()
+            if why: block(f"{why}: {r} ({how})")
 
 # ---------- Bash 해석 ----------
 SUBPH = "$SUBST_"   # 따옴표 안 명령 치환의 자리표. $가 있어 rel()이 경로로 판정하지 않는다(치환 결과를 모르는 것은 전과 같다)
@@ -351,6 +365,13 @@ def check_segment(seg, cur_cwd, agent):
     if name == "cd" and args:
         nxt = args[0] if os.path.isabs(args[0]) else os.path.join(cur_cwd or ROOT, args[0])
         return os.path.normpath(os.path.expanduser(nxt))
+
+    # 외부 오케스트레이터(Antigravity) 전용 브리지 스크립트는 Claude 세션이 실행하지 못한다(자체 승인 방지)
+    if name == "agy-bridge.sh" or (
+        name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec")
+        and any(os.path.basename(x) == "agy-bridge.sh" for x in args)
+    ):
+        block("agy-bridge.sh는 외부 오케스트레이터(Antigravity) 전용입니다. Claude 세션은 실행할 수 없습니다")
 
     # DB 통째 삭제
     if re.search(r"drop\s+(database|schema)\b", low) or "flywayclean" in low.replace(" ", ""):
