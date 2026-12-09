@@ -71,6 +71,11 @@ name_of() { case "$1" in claude) echo Claude;; codex) echo Codex;; agy) echo Neo
 limit() { perl -e 'alarm shift; exec @ARGV' "$TO" "$@"; }
 avail() {  # 쓸 수 있으면 0. 못 쓰면 WHY에 이유
   WHY=""
+  # REVIEW_SKIP 환경변수 또는 harness.json의 review_skip 목록에 있으면 바로 건너뛴다(미구독 엔진 등)
+  local skip_env=",${REVIEW_SKIP:-},"
+  if [[ "$skip_env" == *",$1,"* ]] || jq -e --arg e "$1" '(.review_skip // []) | index($e) != null' "$HC" >/dev/null 2>&1; then
+    WHY="설정(review_skip)에서 건너뜀"; return 1
+  fi
   command -v "$1" > /dev/null || { WHY="$1 명령이 없음"; return 1; }
   if [[ "$1" == agy ]]; then
     local left
@@ -345,7 +350,22 @@ ALLOW=("Read" "Grep" "Glob" "Bash(wc:*)" "Bash(ls:*)" "Bash(head:*)")
 BASH_ALLOWED="wc, ls, head"; [[ "$LENS" = "문서" ]] && BASH_ALLOWED="wc, ls, head, python3"
 
 # ---- 뒤에서 돌리고 기다린다 (Bash 한 번의 시간 제한 10분을 넘는 검토도 끝까지 가게) ----
-NAME="$(for x in "${TARGETS[@]}"; do basename "$x"; done | paste -sd+ - | tr ' /' '__')"
+# 결과 파일명이 OS 한도(255바이트, 한글은 3바이트/자)를 넘지 않게 60바이트를 넘으면 앞부분 + 해시로 줄인다
+NAME="$(python3 -I - "${TARGETS[@]}" <<'PYEOF'
+import hashlib, os, sys
+raw = "+".join(os.path.basename(x).replace(" ", "_").replace("/", "_") for x in sys.argv[1:])
+if len(raw.encode("utf-8")) <= 60:
+    print(raw)
+else:
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:6]
+    out, used = [], 0
+    for ch in raw:
+        b = len(ch.encode("utf-8"))
+        if used + b > 50: break
+        out.append(ch); used += b
+    print("".join(out).rstrip("+_-") + "_" + h)
+PYEOF
+)"
 ID="$(date +%Y%m%d-%H%M%S)_$$"; J="$JOBS/$ID"
 mkdir -p "$J" "$ROOT/.claude/reviews"; echo "$LENS" > "$J/lens"
 declare -p ROOT HC USAGE_LOG TO LENS TARGET TARGETS EXTRA CHECK ALLOW BASH_ALLOWED CHAIN WORK COPY NAME ID > "$J/env"

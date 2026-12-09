@@ -103,6 +103,17 @@ cd /path/to/project
 
 `DONE`이면 완료, `BLOCKED`이면 둘째 줄의 이유를 확인한다.
 
+### 5. Antigravity에서 단일 창으로 돌릴 때 (`agy-bridge.sh`)
+
+설계·판단·관문 승인은 Antigravity에서 대화하고, 구현·시험은 뒤에서 `run.sh`로 자동 실행할 수 있다. 사용자가 승인하면 Antigravity가 아래 브리지 스크립트로 지시·승인을 기록하고 `run.sh`를 띄운다(Claude 세션은 `protect.py`가 이 스크립트 실행을 막아 자체 승인을 방지한다).
+
+```bash
+.claude/scripts/agy-bridge.sh approve --continue "설계 확인" "추가 지시(선택)"
+.claude/scripts/run.sh
+```
+
+`say "<말>"`, `cancel ["사유"]`, `status`도 지원한다.
+
 ## 파일을 찾을 때
 
 전체 규칙은 [CLAUDE.md](CLAUDE.md), 프로젝트별 값은 [.claude/harness.json](.claude/harness.json)에 있다. 훅 연결과 Claude Code 권한 설정은 `.claude/settings.json`에서 관리한다.

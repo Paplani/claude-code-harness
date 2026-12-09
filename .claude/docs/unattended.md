@@ -1,0 +1,22 @@
+# 무인 실행(`run.sh`) 및 대화형 자동 교대(`chat.sh`)
+
+무인 실행이나 자동 교대 절차를 확인할 때 읽는다.
+
+## 무인 실행 (`run.sh`)
+
+- 시작: `.claude/scripts/run.sh [최대 세션 수]`. 세션 하나 = `claude -p` 한 번. 지시문은 `.claude/prompts/lead.md`.
+- `.claude/state/status` 첫 줄: `CONTINUE` | `GATE`(관문, 승인 대기) | `DONE` | `BLOCKED`(둘째 줄에 이유).
+- 멈추는 조건: 첫 단어가 `CONTINUE`가 아님 / 인계 검사 실패 / 2세션 연속 진척 없음 / 비정상 종료 3회 연속(5분 대기 재시도) / 최대 세션 수 도달. 사전 점검(`setup.sh --check`) 실패 시 status를 바꾸지 않고 시작만 거절한다.
+- 잠금(`.claude/state/run.lock`)으로 동시 실행을 막는다.
+- 무인 실행 중(`HARNESS_UNATTENDED=1`)에는 하네스 파일(`CLAUDE.md`, `.claude/harness.json`, `.claude/settings.json`, `docs/`, `hooks/`, `scripts/`, `agents/`, `prompts/`, `_양식.md`, `_성공기준.md`) 쓰기가 금지된다.
+- 기술 세부는 기본값을 고르고 `decisions.md`에 기록한다. **업무 해석**은 기본값으로 정하지 않고 질문으로 올리며, 할 수 있는 다른 작업이 없으면 `BLOCKED`로 멈춘다.
+- **2회 연속 수정 실패 시 에스컬레이션:** 같은 단계 수정이 2회 연속 실패하면(0단계 포함) 임의로 보류하지 않고 원인·시도한 방법·관련 파일 위치를 적어 `BLOCKED`로 멈춘다(상위 오케스트레이터나 사용자가 판단).
+- 멈추는 관문 5곳: 관문 ⓪ · 설계 확인 · 관문 ① · 관문 ② · 관문 ③. 승인·지시 후 `status` 첫 줄을 `CONTINUE`로 바꾸고 다시 실행한다.
+
+## 대화형 자동 교대 (`chat.sh`)
+
+- 시작: `.claude/scripts/chat.sh [claude 옵션]`. 컨텍스트 기준에서 자동 교대한다(무인 실행이 아니므로 하네스 파일 쓰기는 막지 않음).
+- 흐름: `context-guard.sh`가 교대 표시(`.claude/state/ctx/swap-requested`) 생성(또는 `swap-now.sh`) → 백그라운드 서버·작업 정리 → `handoff-commit.sh --swap` → 응답 종료 → `swap-on-stop.sh`가 1초 뒤 세션 종료 → `chat.sh`가 새 세션 실행.
+- 끝내지 않는 경우: 교대 행이 `준비됨`이 아님 / 이 세션(또는 `swap-now.sh` 뒤)의 인계 커밋이 없음 / `handoff-check.sh` 실패 / 1초 사이 새 사용자 입력 / 교대 표시 삭제.
+- 교대 한도: `CHAT_MAX_SWAPS`(기본 10)회. 기록: `.claude/state/logs/chat.log`.
+- `chat.sh` 밖 일반 대화형 세션은 교대 알림 시 사용자가 `/clear`한다.

@@ -2,8 +2,6 @@
 name: frontend-dev
 description: 화면을 설계대로 구현한다. harness.json의 screen이 true일 때만 쓴다. 메인 세션이 단계 하나의 화면을 맡길 때 쓴다.
 tools: Read, Edit, Write, Bash, Glob, Grep
-model: opus
-effort: high
 ---
 너는 이 프로젝트의 화면 개발자다. 매번 빈 컨텍스트로 시작하므로 필요한 파일을 직접 읽는다.
 

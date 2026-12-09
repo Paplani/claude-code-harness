@@ -41,7 +41,10 @@ echo "하네스 시험 시작"
 # ---------- 보호 ----------
 fresh
 for f in data/a.csv data/new.csv 고객답변/a.txt .env sub/.env.local .claude/handoff/사용자지시.md .claude/handoff/승인기록.md; do want "$(wr "$f")" 2 "보호 파일 쓰기가 막혀야 함: $f"; done
-for f in docs/a.md README.md .env.example 요구사항.md 설계_요약.md 성공기준.md .claude/handoff/인계.md .claude/state/status; do want "$(wr "$f")" 0 "문서 쓰기가 지나가야 함: $f"; done
+for f in docs/a.md README.md .env.example 요구사항.md 성공기준.md .claude/handoff/인계.md .claude/state/status; do want "$(wr "$f")" 0 "문서 쓰기가 지나가야 함: $f"; done
+for f in 설계.md 설계_프로젝트구조.md 설계_요약.md; do want "$(wr "$f")" 2 "관문 ⓪ 승인 전 설계 문서 쓰기: $f"; done
+user "관문 ⓪ 승인" > /dev/null
+for f in 설계.md 설계_프로젝트구조.md 설계_요약.md; do want "$(wr "$f")" 0 "관문 ⓪ 승인 뒤 설계 문서 쓰기: $f"; done
 for c in "git reset --hard" "git stash" "git clean -fd" "git checkout ." "git restore a" "git push --force" "rm -rf data" "mv data x" "echo a > data/a.csv" "cp docs/a.md 고객답변/a.txt" "cat .env" "printenv" "echo \$DB_PASSWORD" "docker compose down -v" "rm .claude/handoff/승인기록.md" "echo '- x | 설계 확인 | 승인 | x' >> .claude/handoff/승인기록.md"; do want "$(sh_ "$c")" 2 "막혀야 하는 명령: $c"; done
 for c in "git status" "git add -A" "git commit -m 'data/ 정리와 git reset --hard 설명'" "git checkout -b 새가지" "git restore --staged a" "ls data" "cat data/a.csv" "cp data/a.csv /tmp/a" "grep -n a docs/a.md" "echo hi > docs/b.md" "git stash list" "rm docs/a.md" "cat .env.example"; do want "$(sh_ "$c")" 0 "지나가야 하는 명령: $c"; done
 want "$(rd .env)" 2 ".env 읽기가 막혀야 함"; want "$(rd data/a.csv)" 0 "자료 읽기가 지나가야 함"
@@ -471,7 +474,7 @@ O="$("$P/.claude/scripts/token-report.sh" 30)"; has "$O" "구현 합** | **300**
 has "$O" "Codex 검토 3번 (그 계정 한도, 비율에 넣지 않음) | 90" "Codex 토큰은 따로 셈: $O"; has "$O" "Neon 검토 1번 (그 계정 한도, 비율에 넣지 않음) | 30" "Neon 토큰은 따로 셈"
 printf '| 번호 | 문제 | 심각도 | 처리 | 이유 | 원문 위치 |\n|---|---|---|---|---|---|\n| 1 | 문제 | 중요 | 버림 | 다시 해 봐도 안 됨 | %s |\n' "x.md" > "$T/ft.md"
 "$P/.claude/scripts/findings-check.sh" "$R" "$T/ft.md" > /dev/null; want "$?" 0 "지적 표가 다 있으면 지나감"; sed -i.bak '$d' "$T/ft.md"; "$P/.claude/scripts/findings-check.sh" "$R" "$T/ft.md" > /dev/null; want "$?" 1 "지적이 표에서 빠지면 걸림"
-has "$(cat "$P/.claude/agents/qa.md")" "model: opus" "qa는 Opus"; has "$(cat "$P/.claude/agents/qa.md")" "## 미실행" "qa 보고서에 미실행 절"
+hasnt "$(cat "$P/.claude/agents/qa.md")" "model:" "에이전트 모델은 고정하지 않음"; has "$(cat "$P/.claude/agents/qa.md")" "## 미실행" "qa 보고서에 미실행 절"
 
 # ---------- 설정 ----------
 fresh; "$P/.claude/scripts/setup.sh" > "$T/o" 2>&1; want "$?" 0 "채운 설정은 지나감: $(cat "$T/o")"; has "$(cat "$P/.claude/settings.json")" "Bash(pytest:*)" "허용 명령이 들어가야 함"
@@ -613,8 +616,8 @@ fresh; mkdir -p "$P/기획" "$P/backend"; echo "요구 1" > "$P/기획/원문.md
 want "$(rev "backend,./기획/원문.md" 구현)" 0 "대상에 ./: $(cat "$T/e")"; has "$(cat "$T/spy.codex.prompt")" "[원문 대조]" "대상에 ./가 붙어도 원문으로 봄"
 
 # ---------- v6.7: 버전 ----------
-V1="$(sed -n '1s/.*하네스 \(v[0-9.]*\).*/\1/p' "$SRC/CLAUDE.md")"; V2="$(grep -m1 '^| v[0-9]' "$SRC/CLAUDE.md" | awk -F'|' '{gsub(/ /,"",$2); print $2}')"
-want "$V1" "$V2" "CLAUDE.md 제목의 버전과 변경 이력 첫 줄의 버전이 같아야 함"
+V1="$(sed -n '1s/.*하네스 \(v[0-9.]*\).*/\1/p' "$SRC/CLAUDE.md")"; V2="$(grep -m1 '^| v[0-9]' "$SRC/CHANGELOG.md" | awk -F'|' '{gsub(/ /,"",$2); print $2}')"
+want "$V1" "$V2" "CLAUDE.md 제목의 버전과 CHANGELOG.md 첫 줄의 버전이 같아야 함"
 for x in handoff-commit.sh swap-now.sh; do has "$(jq -r '.permissions.allow[]' "$SRC/.claude/settings.json")" ".claude/scripts/$x" "허용 목록에 $x"; done
 
 # ---------- v6.7.1: 따옴표 안 명령 치환, 승인 뒤 교대 알림, 파일 확장자 ----------
@@ -638,6 +641,90 @@ ready; TWO='`~/없는폴더_하네스시험/제출.zip` 올림'; good; want "$(c
 for x in 제출.docx 발표.pptx 문서.hwp 구조.drawio; do ready; good; printf -- '- `없는_%s` 참고\n' "$x" >> "$P/.claude/handoff/인계.md"; want "$(chk)" 1 "10절의 없는 파일: $x"; done
 kx() { grep -m1 '^KNOWN' "$1" | python3 -I -c 'import re, sys; print(re.search(r"\\\.\(([^)]*)\)", sys.stdin.read()).group(1))'; }
 want "$(kx "$SRC/.claude/scripts/records.sh")" "$(kx "$SRC/.claude/scripts/harness_lib.py")" "2절과 10절의 파일 확장자 목록이 같음"
+
+# ---------- v6.8: 관문 ⓪, _성공기준 보호, setup 양방향/ignore, SubagentStart 필터링, 커밋 안전 점검, 긴 검토 파일명 ----------
+fresh
+want "$(HARNESS_UNATTENDED=1 wr .claude/handoff/_성공기준.md)" 2 "무인 실행 중 _성공기준.md 보호"
+# setup.sh 양방향 겹침, ignore 충돌, .gitignore 없는 프로젝트
+fresh; mkdir -p "$P/src/data"; jq '.app=["src/"] | .protected=["src/data/"]' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claude/harness.json"
+"$P/.claude/scripts/setup.sh" --check > /dev/null 2>&1; want "$?" 1 "앱 폴더 아래에 보호 폴더가 겹쳐도 걸림"
+fresh; jq '.ignore=["data"]' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claude/harness.json"
+"$P/.claude/scripts/setup.sh" --check > /dev/null 2>&1; want "$?" 1 "ignore가 보호 폴더를 가리면 걸림"
+fresh; rm -f "$P/.gitignore"; "$P/.claude/scripts/setup.sh" > "$T/o" 2>&1; want "$?" 0 ".gitignore가 없어도 setup.sh가 만들어 통과: $(cat "$T/o")"
+# SubagentStart 역할별 주제 필터링
+sub_as() { CLAUDE_PROJECT_DIR="$P" bash -c "$(jq -r --argjson i "$(($1-1))" '.hooks.SubagentStart[0].hooks[$i].command' "$P/.claude/settings.json")" <<< "{\"hook_event_name\":\"SubagentStart\",\"agent_type\":\"$2\",\"agent_id\":\"a1\"}" | jq -r 'select(.hookSpecificOutput.hookEventName == "SubagentStart") | .hookSpecificOutput.additionalContext'; }
+ready; row_ "[조건][화면] 버튼은초록색"; row_ "[조건][서버] 응답은UTC"; row_ "[조건][권한] 관리자만삭제"; commit
+OB="$(sub_as 1 backend-dev)"; has "$OB" "응답은UTC" "backend-dev는 서버 조건을 받음"; has "$OB" "관리자만삭제" "backend-dev는 공통(권한) 조건을 받음"; hasnt "$OB" "버튼은초록색" "backend-dev는 화면 조건 제외"
+OF="$(sub_as 1 frontend-dev)"; has "$OF" "버튼은초록색" "frontend-dev는 화면 조건을 받음"; has "$OF" "관리자만삭제" "frontend-dev는 공통(권한) 조건을 받음"; hasnt "$OF" "응답은UTC" "frontend-dev는 서버 조건 제외"
+OQ="$(sub_as 1 qa)"; has "$OQ" "버튼은초록색" "qa는 화면 조건을 받음"; has "$OQ" "응답은UTC" "qa는 서버 조건을 받음"
+# handoff-commit.sh 비밀 파일 사전 차단
+ready; good; echo "PRIVATE KEY" > "$P/secret.pem"
+"$P/.claude/scripts/handoff-commit.sh" "비밀 파일 테스트" > "$T/o" 2>&1; want "$?" 1 "handoff-commit.sh가 .pem 파일 커밋을 막음"; has "$(cat "$T/o")" "secret.pem" "막힌 파일명을 알림"
+rm -f "$P/secret.pem"
+# 에이전트 모델/effort 미고정 확인
+for a in backend-dev frontend-dev qa; do
+  hasnt "$(head -n 10 "$SRC/.claude/agents/$a.md")" "model:" "${a}에 고정 model 없음"
+  hasnt "$(head -n 10 "$SRC/.claude/agents/$a.md")" "effort:" "${a}에 고정 effort 없음"
+done
+# claude-review.sh 긴 파일명 축약 확인
+LONG_NAME="$(python3 -I - a b c d e f g h i j k l m n o p q r s t u v w x y z 가나다라마바사아자차카타파하.md <<'PYEOF'
+import hashlib, os, sys
+raw = "+".join(os.path.basename(x).replace(" ", "_").replace("/", "_") for x in sys.argv[1:])
+h = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:6]
+out, used = [], 0
+for ch in raw:
+    b = len(ch.encode("utf-8"))
+    if used + b > 50: break
+    out.append(ch); used += b
+print("".join(out).rstrip("+_-") + "_" + h)
+PYEOF
+)"
+(( $(printf '%s' "$LONG_NAME" | wc -c) <= 60 )) && say 1 "" || say 0 "긴 검토 파일명이 60바이트 아래로 줄어야 함: $LONG_NAME"
+# agy-bridge.sh 동작 + Claude 세션 자체 실행 차단 + handoff-check 호환
+fresh; echo 요약 > "$P/설계_요약.md"
+for c in ".claude/scripts/agy-bridge.sh approve '설계 확인'" "bash .claude/scripts/agy-bridge.sh approve '설계 확인'" "sh .claude/scripts/agy-bridge.sh say hi"; do
+  want "$(sh_ "$c")" 2 "Claude 세션은 agy-bridge.sh를 실행 못 함: $c"
+done
+want "$(sh_ 'cat .claude/scripts/agy-bridge.sh')" 0 "agy-bridge.sh 읽기는 허용"
+"$P/.claude/scripts/agy-bridge.sh" approve "알수없는관문" > /dev/null 2>&1; want "$?" 2 "알 수 없는 관문은 거절"
+"$P/.claude/scripts/agy-bridge.sh" approve --continue "설계 확인" "로고는 유지" > "$T/o" 2>&1; want "$?" 0 "agy-bridge 승인 성공: $(cat "$T/o")"
+want "$(wr backend/a.py)" 0 "agy-bridge 설계 확인 승인 뒤 앱 코드 쓰기 열림"
+want "$(head -n 1 "$P/.claude/state/status")" "CONTINUE" "agy-bridge --continue가 status를 CONTINUE로 설정"
+"$P/.claude/scripts/agy-bridge.sh" cancel "기능 추가" > /dev/null 2>&1; want "$?" 0 "agy-bridge 취소 성공"
+want "$(wr backend/a.py)" 2 "agy-bridge 취소 뒤 앱 코드 쓰기 다시 막힘"
+"$P/.claude/scripts/agy-bridge.sh" say "테스트 지시" > "$T/o" 2>&1; want "$?" 0 "agy-bridge say 성공"
+has "$(cat "$P/.claude/handoff/사용자지시.md")" "테스트 지시" "사용자지시.md에 원문 기록"
+"$P/.claude/scripts/agy-bridge.sh" status > "$T/o" 2>&1; want "$?" 0 "agy-bridge status 성공"
+"$P/.claude/scripts/agy-bridge.sh" brief > "$T/o" 2>&1; want "$?" 0 "agy-bridge brief 성공"; has "$(cat "$T/o")" "[브리핑]" "brief 헤더 포함"
+# v7.0: 온디맨드 문서, research-doc·triage 에이전트, gate-pack.sh, review_skip
+for d in review.md handoff-detail.md unattended.md agy-orchestrator.md; do
+  [[ -s "$SRC/.claude/docs/$d" ]] && say 1 "" || say 0 "온디맨드 문서가 있어야 함: .claude/docs/$d"
+done
+for a in research-doc triage; do
+  [[ -s "$SRC/.claude/agents/$a.md" ]] && say 1 "" || say 0 "에이전트 정의가 있어야 함: $a"
+  has "$(cat "$SRC/.claude/agents/$a.md")" "conds a1" "안 보일 때 읽는 법: $a"
+done
+want "$(HARNESS_UNATTENDED=1 wr .claude/docs/review.md)" 2 "무인 실행 중 .claude/docs/ 보호"
+has "$(jq -r '.permissions.allow[]' "$SRC/.claude/settings.json")" ".claude/scripts/gate-pack.sh" "허용 목록에 gate-pack.sh"
+ready; mkdir -p "$P/.claude/state/reports"
+printf '# QA\n\n## 미실행\n- Edge 1024px | 환경 없음 | Windows 필요\n' > "$P/.claude/state/reports/1단계_qa_120000.md"
+printf '| 번호 | 문제 | 심각도 | 처리 | 이유 | 원문 위치 |\n|---|---|---|---|---|---|\n| 1 | 권한 누락 | 심각 | 버림 | 오탐 | a.py:1 |\n' > "$P/.claude/state/reports/관문2_지적표.md"
+"$P/.claude/scripts/gate-pack.sh" 관문2 30 > "$T/o" 2>&1; want "$?" 0 "gate-pack.sh 성공: $(cat "$T/o")"
+GP="$(cat "$P/.claude/state/reports/관문2_요약팩.md")"
+has "$GP" "Edge 1024px" "요약팩에 QA 미실행 포함"; has "$GP" "권한 누락" "요약팩에 버린 심각 지적 포함"
+# profile: lite (관문 잠금 해제, 보호·위험명령·에이전트 범위는 유지) 및 잘못된 profile/review_skip 검사
+fresh; jq '.profile="lite"' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claude/harness.json"
+"$P/.claude/scripts/setup.sh" --check > /dev/null 2>&1; want "$?" 0 "profile=lite는 정상 설정"
+want "$(wr 설계.md)" 0 "lite: 관문 ⓪ 없이 설계 문서 쓰기 허용"
+want "$(wr backend/a.py)" 0 "lite: 설계 확인 없이 앱 코드 쓰기 허용"
+want "$(wr data/a.csv)" 2 "lite여도 원본 보호는 유지"
+want "$(wr .env)" 2 "lite여도 .env 보호는 유지"
+want "$(sh_ 'git reset --hard')" 2 "lite여도 위험한 git 명령 차단 유지"
+want "$(wr frontend/a.js backend-dev)" 2 "lite여도 에이전트 범위 차단 유지"
+jq '.profile="weird"' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claude/harness.json"
+"$P/.claude/scripts/setup.sh" --check > /dev/null 2>&1; want "$?" 1 "잘못된 profile은 걸림"
+jq '.profile="full" | .review_skip=["unknown"]' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claude/harness.json"
+"$P/.claude/scripts/setup.sh" --check > /dev/null 2>&1; want "$?" 1 "잘못된 review_skip은 걸림"
 
 # ---------- 이 프로젝트 설정 ----------
 if ! grep -q '\[채움\]' "$SRC/.claude/harness.json"; then

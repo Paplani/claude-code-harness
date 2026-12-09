@@ -2,6 +2,7 @@
   "project": "[채움] 프로젝트 이름",
   "about": "[채움] 무엇을 만드는지 한두 문장",
   "stack": "[채움] 언어와 기술, 버전",
+  "profile": "full",
   "screen": true,
   "database": true,
   "protected": ["data/", "고객답변/"],

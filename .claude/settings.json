@@ -15,6 +15,7 @@
       "Bash(.claude/scripts/resume-check.sh:*)",
       "Bash(.claude/scripts/token-report.sh:*)",
       "Bash(.claude/scripts/findings-check.sh:*)",
+      "Bash(.claude/scripts/gate-pack.sh:*)",
       "Bash(.claude/scripts/harness-test.sh:*)"
     ],
     "deny": [

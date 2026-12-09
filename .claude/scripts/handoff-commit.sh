@@ -69,6 +69,29 @@ if (( $# )); then   # 경로를 주면 그 경로와 인계만 커밋한다(먼�
   if git -C "$ROOT" diff --cached --quiet -- "$H" "$@"; then echo "바뀐 것이 없어 커밋하지 않았습니다"
   else git -C "$ROOT" commit -q -m "$MSG" -- "$H" "$@" || { echo "커밋하지 못했습니다" >&2; exit 1; }; fi
 else
+  # git add -A 전 안전 점검: 비밀 키·인증서나 대용량 파일(>10MB)이 실수로 커밋되는 것을 막는다
+  if ! SAFE_ERR="$(python3 -I - "$ROOT" <<'PYEOF' 2>&1
+import os, re, subprocess, sys
+root = sys.argv[1]
+SECRET = re.compile(r"(^|/)(id_rsa|id_ed25519|.*credentials.*\.json|.*secret.*\.json|.*\.(pem|key|p12|pfx))$", re.I)
+ent = subprocess.run(["git", "-C", root, "-c", "core.quotepath=false", "status", "--porcelain", "-z", "-uall"], capture_output=True, text=True).stdout.split("\0")
+bad = []
+while ent:
+    x = ent.pop(0)
+    if len(x) <= 3: continue
+    st, p = x[:2], x[3:]
+    if st[0] in "RC" and ent: ent.pop(0)
+    if "D" in st: continue
+    fp = os.path.join(root, p)
+    if not os.path.isfile(fp): continue
+    if SECRET.search(p): bad.append(f"비밀·인증 파일로 보입니다: {p}")
+    elif os.path.getsize(fp) > 10 * 1024 * 1024: bad.append(f"10MB를 넘는 대용량 파일입니다: {p} ({os.path.getsize(fp)//(1024*1024)}MB)")
+if bad:
+    print("\n".join(bad)); sys.exit(1)
+PYEOF
+  )"; then
+    echo "커밋 전 안전 점검에 걸려 커밋하지 않았습니다(.gitignore에 넣거나 제거하세요):"; echo "$SAFE_ERR"; exit 1
+  fi
   git -C "$ROOT" add -A || exit 1
   if git -C "$ROOT" diff --cached --quiet; then echo "바뀐 것이 없어 커밋하지 않았습니다"
   else git -C "$ROOT" commit -q -m "$MSG" || { echo "커밋하지 못했습니다" >&2; exit 1; }; fi
