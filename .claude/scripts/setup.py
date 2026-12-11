@@ -1,12 +1,12 @@
-#!/usr/bin/env bash
-# 새 프로젝트에서 한 번 실행한다. harness.json이 다 채워졌는지 보고, 허용 명령과 Git 제외 목록을 맞춘다.
-# 사용법: .claude/scripts/setup.sh          채움 확인 + 적용
-#         .claude/scripts/setup.sh --check  채움만 확인
-set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-exec python3 -I - "$ROOT" "${1:-}" <<'PYEOF'
+#!/usr/bin/env python3
+"""새 프로젝트에서 한 번 실행한다. harness.json이 다 채워졌는지 보고, 허용 명령과 Git 제외 목록을 맞춘다.
+사용법: .claude/scripts/setup.py          채움 확인 + 적용
+        .claude/scripts/setup.py --check  채움만 확인
+"""
+import os, sys
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import json, os, subprocess, sys
-root, mode = sys.argv[1:3]
+root, mode = ROOT, (sys.argv[1] if len(sys.argv) > 1 else "")
 P = lambda *a: os.path.join(root, *a)
 bad = []
 try: c = json.load(open(P(".claude/harness.json"), encoding="utf-8"))
@@ -77,4 +77,3 @@ try:
     print(f"알림: 세션 교대 기준은 {int(conf['CTX_SOFT_TOKENS']):,}·{int(conf['CTX_TOKENS']):,} 토큰으로, 컨텍스트 100만 토큰 모델에 맞춰져 있습니다. "
           "더 작은 모델을 쓰면 교대 전에 자동 압축이 먼저 일어나니 .claude/hooks/ctx.conf의 숫자를 낮추세요.")
 except Exception: pass
-PYEOF

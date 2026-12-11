@@ -1,8 +1,8 @@
 """하네스 검사들이 함께 쓰는 판정. 같은 규칙이 두 곳에서 갈라지지 않게 여기에만 둔다.
-  git_handoff_ok     인계 "Git" 행의 커밋이 지금과 맞는지 (handoff-check.sh, resume-check.sh)
-  next_files         인계 2절에 적은 파일이 있는지 (handoff-check.sh는 막고, resume-check.sh는 너그럽게 본다)
-  lnum_refs          인계에 적은 decisions.md 줄 번호(L12, L12~L15) (handoff-check.sh)
-  app_match, scope_ok, scope_desc   서브에이전트 쓰기 범위 (protect.py가 막고, scope-check.sh가 뒤에서 확인)
+  git_handoff_ok     인계 "Git" 행의 커밋이 지금과 맞는지 (handoff-check.py, resume-check.py)
+  next_files         인계 2절에 적은 파일이 있는지 (handoff-check.py는 막고, resume-check.py는 너그럽게 본다)
+  lnum_refs          인계에 적은 decisions.md 줄 번호(L12, L12~L15) (handoff-check.py)
+  app_match, scope_ok, scope_desc   서브에이전트 쓰기 범위 (protect.py가 막고, scope-check.py가 뒤에서 확인)
 부르는 쪽은 python3 -I로 돌므로 sys.path에 이 폴더를 직접 넣고 import한다.
 """
 import fnmatch, glob, os, re, subprocess, unicodedata
@@ -22,7 +22,7 @@ def _git(root, *a):
 def git_handoff_ok(root, rev):
     """인계에 적은 커밋 rev(없으면 None: 커밋이 없던 때에 썼음)가 지금 HEAD와 맞는지 본다. (맞음, 이유)
     맞는 것: rev == HEAD. 또는 rev 뒤 커밋들이 일직선이고, 바로 다음 커밋이 인계.md를 바꿨고, 그 뒤 커밋은 인계.md만 바꿨다.
-    (handoff-commit.sh는 Git 행에 HEAD를 적은 뒤 작업과 인계를 한 커밋으로 만든다. 그 뒤 인계만 고친 커밋은 여러 개여도 된다.)"""
+    (handoff-commit.py는 Git 행에 HEAD를 적은 뒤 작업과 인계를 한 커밋으로 만든다. 그 뒤 인계만 고친 커밋은 여러 개여도 된다.)"""
     head = _git(root, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
     if not head:
         return (rev is None, "커밋이 아직 없는데 마지막 커밋을 적었습니다" if rev else "")
@@ -57,7 +57,7 @@ def handoff_rev(git_row):
 
 
 # ---------- 인계 2절의 파일 ----------
-KNOWN = r"(\.(md|txt|py|tsx?|jsx?|mjs|json|jsonl|ya?ml|sql|sh|css|html?|toml|env|conf|csv|tsv|xlsx?|pdf|png|jpe?g|svg|lock|ini|zip|tar|t?gz|docx?|pptx?|hwpx?|drawio)|/)$"   # user.role 같은 것은 파일이 아니다. records.sh의 KNOWN(10절)과 확장자를 같게 둔다(harness-test.sh가 본다)
+KNOWN = r"(\.(md|txt|py|tsx?|jsx?|mjs|json|jsonl|ya?ml|sql|sh|css|html?|toml|env|conf|csv|tsv|xlsx?|pdf|png|jpe?g|svg|lock|ini|zip|tar|t?gz|docx?|pptx?|hwpx?|drawio)|/)$"   # user.role 같은 것은 파일이 아니다. records.py의 KNOWN(10절)과 확장자를 같게 둔다(harness-test.sh가 본다)
 
 
 def _search(root, name, ignore):
@@ -166,3 +166,158 @@ def scope_desc(agent, scope):
     if "기타" in scope:
         return f'그 밖의 에이전트 범위(harness.json scope의 "기타"): {", ".join(scope["기타"]) or "없음"} + {REPORTS}'
     return f'그 밖의 에이전트는 앱 코드(harness.json의 app), .claude/({REPORTS} 말고), CLAUDE.md에 쓰지 않습니다. 넓히려면 harness.json scope에 "기타"를 적습니다'
+
+
+# ---------- 훅과 스크립트가 함께 쓰는 도구 (셸의 jq·tail·ps·mkdir 잠금을 대신한다) ----------
+import json, sys, time
+
+
+def root_of(file):
+    """.claude/hooks/x.py나 .claude/scripts/x.py의 __file__ → 저장소 루트(실제 경로)."""
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(file)), "..", ".."))
+
+
+def utf8_stdio():
+    """출력을 UTF-8로 고정한다(훅은 로캘이 없는 환경에서 돌 수 있다)."""
+    for s in (sys.stdout, sys.stderr):
+        try: s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception: pass
+
+
+def emit(obj):
+    """훅이 Claude Code에 돌려주는 JSON을 표준 출력에 쓴다(한글 그대로, jq -n과 같은 모양)."""
+    utf8_stdio()
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def compact(obj):
+    """파일에 적는 한 줄 JSON(jq -c와 같은 모양)."""
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def read_text(path, default=""):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f: return f.read()
+    except OSError:
+        return default
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f: return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def tail_lines(path, n):
+    """파일의 마지막 n줄(큰 대화 기록을 통째로 읽지 않는다). 못 읽으면 []."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            end, block, data = f.tell(), 65536, b""
+            while end > 0 and data.count(b"\n") <= n:
+                step = min(block, end)
+                end -= step; f.seek(end); data = f.read(step) + data
+    except OSError:
+        return []
+    return [x.decode("utf-8", "replace") for x in data.splitlines()[-n:]]
+
+
+def tail_json(path, n):
+    """마지막 n줄 가운데 JSON 객체인 줄만(깨진 줄은 건너뛴다)."""
+    out = []
+    for x in tail_lines(path, n):
+        try: d = json.loads(x)
+        except ValueError: continue
+        if isinstance(d, dict): out.append(d)
+    return out
+
+
+def last_usage(path, n=400, main=True):
+    """대화 기록의 마지막 응답에서 (컨텍스트 토큰, 모델, effort)를 꺼낸다. 없으면 None·"".
+    토큰 = input + cache_read + cache_creation. main이면 서브에이전트 줄(isSidechain)은 뺀다."""
+    tok, model, effort = None, "", ""
+    for d in tail_json(path, n):
+        if d.get("type") != "assistant" or (main and d.get("isSidechain") is True): continue
+        m = d.get("message") if isinstance(d.get("message"), dict) else {}
+        u = m.get("usage")
+        if isinstance(u, dict):
+            try: tok = int(sum((u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")))
+            except (TypeError, ValueError): pass
+        if m.get("model"): model = str(m["model"])
+        e = d.get("effort") or m.get("effort")
+        if e: effort = str(e)
+    return tok, model, effort
+
+
+def conf_num(root, key, default=None):
+    """.claude/hooks/ctx.conf의 KEY=숫자(마지막 줄 기준). 그 값이 1 이상의 바른 숫자가 아니면 default."""
+    v = ""
+    for x in read_text(os.path.join(root, ".claude/hooks/ctx.conf")).splitlines():
+        m = re.match(rf"^{re.escape(key)}=([0-9]*)\s*$", x)
+        if m: v = m.group(1)
+    return int(v) if re.fullmatch(r"[1-9][0-9]*", v) else default
+
+
+def status_word(root):
+    """.claude/state/status 첫 줄의 첫 낱말(` 와 * 는 지운다). 없으면 ""."""
+    lines = read_text(os.path.join(root, ".claude/state/status")).splitlines()
+    return ((lines[0].replace("`", "").replace("*", "").split() or [""])[0]) if lines else ""
+
+
+def _ps(field, pid):
+    try: return subprocess.run(["ps", "-o", f"{field}=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    except OSError: return ""
+
+
+def pname(pid):
+    """프로세스 이름(경로와 맨 앞 - 는 뗀다). 없으면 ""."""
+    n = _ps("comm", pid).rsplit("/", 1)[-1]
+    return n[1:] if n.startswith("-") else n
+
+
+def ppid(pid):
+    v = _ps("ppid", pid)
+    return int(v) if v.isdigit() else 0
+
+
+def alive(pid):
+    try: os.kill(int(pid), 0)
+    except (OSError, ValueError, TypeError): return False
+    return True
+
+
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish", "")
+
+
+def take_lock(path):
+    """폴더 잠금(path/pid). 잡았으면 None, 살아 있는 다른 프로세스가 쥐고 있으면 그 pid(글자)."""
+    import shutil
+    try: os.mkdir(path)
+    except FileExistsError:
+        op = read_text(os.path.join(path, "pid")).strip()
+        if not op:
+            time.sleep(2); op = read_text(os.path.join(path, "pid")).strip()   # 다른 실행기가 막 만든 잠금일 수 있다
+        if op.isdigit() and alive(op): return op
+        shutil.rmtree(path, ignore_errors=True); os.mkdir(path)
+    with open(os.path.join(path, "pid"), "w") as f: f.write(f"{os.getpid()}\n")
+    return None
+
+
+def release_lock(path):
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def run_py(root, rel, *args, **kw):
+    """하네스의 다른 스크립트를 같은 파이썬으로 실행한다. rel은 저장소 기준 경로(.claude/scripts/x.py)."""
+    kw.setdefault("capture_output", True); kw.setdefault("text", True); kw.setdefault("errors", "replace")
+    return subprocess.run([sys.executable, "-I", os.path.join(root, rel), *args], **kw)

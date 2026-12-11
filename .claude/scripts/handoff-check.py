@@ -1,18 +1,27 @@
-#!/usr/bin/env bash
-# 인계.md를 검사한다. handoff-commit.sh(커밋 전후), swap-on-stop.sh(chat.sh 교대), run.sh가 부른다.
-# 사용법: handoff-check.sh [--pre] [저장소]   --pre: 커밋하기 전 검사(Git 행은 지금 HEAD여야 하고, 커밋 안 한 파일은 보지 않음)
-# 통과하면 exit 0, 걸리면 exit 1과 이유(한 줄에 하나). 검사기가 고장 나도 exit 1(통과시키지 않는다).
-#   빈칸 · 80줄 · 작성 시각(형식) · 상태 파일과 같은지 · 마지막 커밋 · 커밋 안 한 파일 · 고친 파일 목록 · 2절의 파일 · decisions.md 줄 번호(L12)
-#   기록의 말머리와 길이, 거둔 줄, 인용한 말, 3·8절에서 사라진 일, 10절 링크(records.sh check) · 쌓는 기록(decisions.md)의 지워진 줄 · 앞 인계에서 사라진 조건·질문·실패한 방법 · 임시 폴더 경로
-#   반영한 지시의 줄 번호 · 사라진 지시 · 사용자가 정했다는 말의 줄 번호 · 따옴표 인용 · 통과한 관문과 승인 기록
-# 막지 않고 알리기만 하는 것은 .claude/state/ctx/alerts에 남고, 다음 세션의 시작글에 나온다.
-# 한계: 인용한 말이 맞아도 뜻을 바꿔 쓴 것까지는 못 잡는다(새 세션이 시작글의 "대조할 것"으로 본다). 안내 글(<!-- -->)은 빼고 본다.
-set -uo pipefail
-PRE=0; [[ "${1:-}" == "--pre" ]] && { PRE=1; shift; }
-ROOT="${1:-$(cd "$(dirname "$0")/../.." && pwd -P)}"
-python3 -I - "$ROOT" "$PRE" <<'PYEOF'
+#!/usr/bin/env python3
+"""인계.md를 검사한다. handoff-commit.py(커밋 전후), swap-on-stop.py(chat.py 교대), run.py가 부른다.
+사용법: handoff-check.py [--pre] [저장소]   --pre: 커밋하기 전 검사(Git 행은 지금 HEAD여야 하고, 커밋 안 한 파일은 보지 않음)
+통과하면 exit 0, 걸리면 exit 1과 이유(한 줄에 하나). 검사기가 고장 나도 exit 1(통과시키지 않는다).
+  빈칸 · 80줄 · 작성 시각(형식) · 상태 파일과 같은지 · 마지막 커밋 · 커밋 안 한 파일 · 고친 파일 목록 · 2절의 파일 · decisions.md 줄 번호(L12)
+  기록의 말머리와 길이, 거둔 줄, 인용한 말, 3·8절에서 사라진 일, 10절 링크(records.py check) · 쌓는 기록(decisions.md)의 지워진 줄 · 앞 인계에서 사라진 조건·질문·실패한 방법 · 임시 폴더 경로
+  반영한 지시의 줄 번호 · 사라진 지시 · 사용자가 정했다는 말의 줄 번호 · 따옴표 인용 · 통과한 관문과 승인 기록
+막지 않고 알리기만 하는 것은 .claude/state/ctx/alerts에 남고, 다음 세션의 시작글에 나온다.
+한계: 인용한 말이 맞아도 뜻을 바꿔 쓴 것까지는 못 잡는다(새 세션이 시작글의 "대조할 것"으로 본다). 안내 글(<!-- -->)은 빼고 본다.
+"""
+import os, sys
+def _broken(kind, err, tb):   # 검사기가 고장 나도 통과시키지 않는다: 이유를 한 줄로 쓰고 exit 1
+    try:
+        print(f"인계 검사기가 고장 났습니다({kind.__name__}). 사용자에게 알리세요")
+        sys.stdout.flush()
+    finally:
+        os._exit(1)
+sys.excepthook = _broken
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+ARGS = sys.argv[1:]
+PRE = bool(ARGS) and ARGS[0] == "--pre"
+if PRE: ARGS = ARGS[1:]
 import datetime, hashlib, json, os, re, subprocess, sys, unicodedata
-root, pre = sys.argv[1], sys.argv[2] == "1"
+root, pre = (ARGS[0] if ARGS and ARGS[0] else ROOT), PRE
 sys.path.insert(0, os.path.join(root, ".claude/scripts"))
 sys.dont_write_bytecode = True   # 프로젝트에 __pycache__를 만들지 않는다
 import harness_lib
@@ -119,12 +128,12 @@ for x in lines:
                 note.append(f"인계의 L{n_}은 decisions.md의 기록 줄이 아닙니다: {x.strip()[:40]}"); break
 
 # --- 고친 파일 ---
-r = subprocess.run([os.path.join(root, ".claude/scripts/changed-files.sh"), root], capture_output=True, text=True)
+r = harness_lib.run_py(root, ".claude/scripts/changed-files.py", root)
 want = {nfc(x.strip()) for x in r.stdout.splitlines() if x.strip()}
 got = {x for x in sec.get("이번 세션에서 고친 파일", []) if x.startswith("- ")}
-if r.returncode or not want: bad.append("고친 파일을 뽑지 못했습니다(changed-files.sh)")
+if r.returncode or not want: bad.append("고친 파일을 뽑지 못했습니다(changed-files.py)")
 elif got != want:
-    bad.append("고친 파일 목록이 실제와 다릅니다. changed-files.sh의 출력을 그대로 넣으세요: " + ", ".join(sorted(want ^ got)[:4]))
+    bad.append("고친 파일 목록이 실제와 다릅니다. changed-files.py의 출력을 그대로 넣으세요: " + ", ".join(sorted(want ^ got)[:4]))
 
 # --- 사용자의 말 ---
 u = read(".claude/handoff/사용자지시.md")
@@ -214,8 +223,8 @@ for rev in revs:
 for b, k_ in list(lostb.items())[:12]:
     bad.append(f'앞 인계의 "{k_}"에 있던 것이 사라졌습니다: {b[:70]} → 인계에 그대로 두거나 decisions.md 맨 아래에 같은 글로 옮기세요(옮긴 뒤 인계에는 "L줄번호 짧은 이름"만). 끝난 일이면 "[끝남][주제] 그 내용 — 어디에 반영했는지"로 적으세요')
 if len(lostb) > 12: bad.append(f"앞 인계에서 사라진 것이 {len(lostb) - 12}개 더 있습니다")
-r = subprocess.run([os.path.join(root, ".claude/scripts/records.sh"), "check"], capture_output=True, text=True)
-if r.returncode not in (0, 1) or (r.returncode == 1 and not r.stdout.strip()): bad.append("기록 검사기(records.sh)가 고장 났습니다. 사용자에게 알리세요")
+r = harness_lib.run_py(root, ".claude/scripts/records.py", "check")
+if r.returncode not in (0, 1) or (r.returncode == 1 and not r.stdout.strip()): bad.append("기록 검사기(records.py)가 고장 났습니다. 사용자에게 알리세요")
 bad += [x for x in r.stdout.splitlines() if x.strip()]
 note += [x.replace("알림: ", "", 1) for x in r.stderr.splitlines() if x.strip()]
 for x in lines:
@@ -230,8 +239,3 @@ if not bad:   # 통과할 때 남은 알림은 다음 세션의 시작글에 나
     elif os.path.exists(p): os.remove(p)
 print("\n".join(dict.fromkeys(bad)))
 sys.exit(1 if bad else 0)
-PYEOF
-rc=$?
-(( rc == 0 )) && exit 0
-(( rc == 1 )) || echo "인계 검사기가 고장 났습니다(코드 $rc). 사용자에게 알리세요"
-exit 1

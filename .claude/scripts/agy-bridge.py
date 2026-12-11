@@ -1,31 +1,29 @@
-#!/usr/bin/env bash
-# Antigravity(외부 오케스트레이터)와 Claude Code 하네스를 잇는 브리지 스크립트.
-# 사용자가 Antigravity 창에서 승인·지시를 내리면, 터미널을 옮기지 않고 하네스 규격 그대로 기록하고 run.sh를 이어갈 수 있게 한다.
-# Claude 세션은 protect.py가 이 스크립트의 실행을 막는다(자체 승인 방지).
-# 사용자가 터미널에서 승인할 때는 approve.sh를 쓴다(이 스크립트의 approve --continue를 부르고 출처를 "터미널"로 남긴다).
-#
-# 사용법:
-#   .claude/scripts/agy-bridge.sh say "<사용자의 말>"
-#   .claude/scripts/agy-bridge.sh approve [--continue] "<관문 이름>" ["추가 지시"]
-#   .claude/scripts/agy-bridge.sh cancel ["변경 사유"]
-#   .claude/scripts/agy-bridge.sh brief
-#   .claude/scripts/agy-bridge.sh status
-set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-CMD="${1:-}"
-[[ -n "$CMD" ]] || { echo "사용법: agy-bridge.sh say|approve|cancel|status|brief ..." >&2; exit 2; }
-shift
+#!/usr/bin/env python3
+"""Antigravity(외부 오케스트레이터)와 Claude Code 하네스를 잇는 브리지 스크립트.
+사용자가 Antigravity 창에서 승인·지시를 내리면, 터미널을 옮기지 않고 하네스 규격 그대로 기록하고 run.py를 이어갈 수 있게 한다.
+Claude 세션은 protect.py가 이 스크립트의 실행을 막는다(자체 승인 방지).
+사용자가 터미널에서 승인할 때는 approve.py를 쓴다(이 스크립트의 approve --continue를 부르고 출처를 "터미널"로 남긴다).
 
-exec python3 -I - "$ROOT" "$CMD" "$@" <<'PYEOF'
+사용법:
+  .claude/scripts/agy-bridge.py say "<사용자의 말>"
+  .claude/scripts/agy-bridge.py approve [--continue] "<관문 이름>" ["추가 지시"]
+  .claude/scripts/agy-bridge.py cancel ["변경 사유"]
+  .claude/scripts/agy-bridge.py brief
+  .claude/scripts/agy-bridge.py status
+"""
+import os, sys
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+if len(sys.argv) < 2 or not sys.argv[1]:
+    print("사용법: agy-bridge.py say|approve|cancel|status|brief ...", file=sys.stderr); sys.exit(2)
 import hashlib, os, re, subprocess, sys, time, unicodedata
 
-root, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+root, cmd, args = ROOT, sys.argv[1], sys.argv[2:]
 U = os.path.join(root, ".claude/handoff/사용자지시.md")
 A = os.path.join(root, ".claude/handoff/승인기록.md")
 S = os.path.join(root, ".claude/state/status")
 C = os.path.join(root, ".claude/state/ctx")
 KNOWN = ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준", "제출 전", "문제 확정")
-# 기록에 남길 출처. 기본은 agy(Antigravity), approve.sh는 "터미널"로 부른다
+# 기록에 남길 출처. 기본은 agy(Antigravity), approve.py는 "터미널"로 부른다
 SRC = re.sub(r"[^0-9A-Za-z가-힣_-]", "", unicodedata.normalize("NFC", os.environ.get("BRIDGE_SOURCE", "")))[:12] or "agy"
 
 
@@ -47,7 +45,7 @@ def summary_sha():
 
 
 def append_user(text):
-    """record-user.sh와 동일한 형식으로 사용자지시.md에 덧붙이고 user-sha·user-lines를 갱신한다."""
+    """record-user.py와 동일한 형식으로 사용자지시.md에 덧붙이고 user-sha·user-lines를 갱신한다."""
     os.makedirs(os.path.dirname(U), exist_ok=True)
     os.makedirs(C, exist_ok=True)
     os.umask(0o077)
@@ -102,7 +100,7 @@ def set_continue():
 
 if cmd == "say":
     if not args or not args[0].strip():
-        print("사용법: agy-bridge.sh say \"<사용자의 말>\"", file=sys.stderr)
+        print("사용법: agy-bridge.py say \"<사용자의 말>\"", file=sys.stderr)
         sys.exit(2)
     a, b = append_user(args[0].strip())
     print(f"사용자지시.md {a}~{b}줄 기록")
@@ -117,7 +115,7 @@ if cmd == "approve":
         else:
             rest.append(x)
     if not rest:
-        print("사용법: agy-bridge.sh approve [--continue] \"<관문 이름>\" [\"추가 지시\"]", file=sys.stderr)
+        print("사용법: agy-bridge.py approve [--continue] \"<관문 이름>\" [\"추가 지시\"]", file=sys.stderr)
         sys.exit(2)
     name = canon(rest[0])
     extra = rest[1].strip() if len(rest) > 1 else ""
@@ -212,4 +210,3 @@ if cmd == "brief":
 
 print(f"알 수 없는 명령: {cmd} (say | approve | cancel | status | brief)", file=sys.stderr)
 sys.exit(2)
-PYEOF

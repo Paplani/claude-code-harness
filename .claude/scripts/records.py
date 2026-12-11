@@ -1,24 +1,28 @@
-#!/usr/bin/env bash
-# 기록을 다룬다. session-start.sh(시작글)와 handoff-check.sh(검사)가 부른다.
-#   records.sh start <머리글>   새 세션에 보여 줄 시작글 1/3(비교표·인계·사용자 말·기록 지도)을 만든다(9,000자 아래)
-#   records.sh conds 2|3        시작글 2/3, 3/3: 조건과 실패를 글자 그대로(9,000자씩). session-conds.sh 훅이 따로 부른다
-#   records.sh conds a1|a2      같은 조건과 실패를 서브에이전트용 머리글로(SubagentStart 훅이 부른다)
-#   records.sh check            쌓는 기록의 말머리, 거둔 줄, 사용자 말의 인용, 하던 일, 인계 길이, 10절 링크를 검사한다. 걸리면 이유를 한 줄씩 쓰고 exit 1
-#   records.sh topic <주제>     그 주제의 기록을 줄 번호와 함께 모두 보여 준다. "미분류"면 종류나 주제가 없는 옛 기록
-#   records.sh compare          앞 세션이 새로 쓴 인용·거둔 줄·긴 말을 원문과 나란히 모두 보여 준다(시작글에는 일부만 나온다)
-# 왜 9,000자인가: Claude Code는 훅이 넣는 글이 10,000자를 넘으면 앞 2,000자만 보여 준다(공식 문서, 바꿀 수 없음).
-# 한도는 훅 하나마다 따로다(공식 문서, 2026-12-04에 시험함). 그래서 조건과 실패는 훅 두 개로 나눠 보여 준다.
-# 줄이지 않는 것: 비교표·승인·상태, 인계, 아직 반영 안 한 사용자 말, 기록 지도의 모든 주제, [조건]·[실패] 줄. 나머지는 자리가 남는 만큼 보여 주고 위치를 적는다.
-# 줄 번호(L12)는 decisions.md의 줄 번호다. 더하기만 하는 파일이라 바뀌지 않는다.
-#   (거둠 L12)      [끝남]·[취소] 줄에서만. 그 줄은 시작글에서 빠진다. 조건·실패이거나 사용자가 정한 줄이면 그 뒤에 사용자가 한 말의 인용이 있어야 한다.
-#                   인용이 없으면 교대를 막고, 그 조건·실패는 시작글에 계속 나온다
-#   (다시 적음 L12) 말머리를 붙여 다시 적었다는 표시. (L12)나 "L12 참고"는 참고일 뿐 아무것도 바꾸지 않는다
-# 말머리 없는 옛 기록은 decisions-index.tsv(줄 번호·종류·주제)로 주제를 붙인다. 원본은 고치지 않는다.
-set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-exec python3 -I - "$ROOT" "${1:-}" "${2:-}" "${3:-}" <<'PYEOF'
+#!/usr/bin/env python3
+"""기록을 다룬다. session-start.py(시작글)와 handoff-check.py(검사)가 부른다.
+  records.py start <머리글>   새 세션에 보여 줄 시작글 1/3(비교표·인계·사용자 말·기록 지도)을 만든다(9,000자 아래)
+  records.py conds 2|3        시작글 2/3, 3/3: 조건과 실패를 글자 그대로(9,000자씩). session-conds.py 훅이 따로 부른다
+  records.py conds a1|a2      같은 조건과 실패를 서브에이전트용 머리글로(SubagentStart 훅이 부른다)
+  records.py check            쌓는 기록의 말머리, 거둔 줄, 사용자 말의 인용, 하던 일, 인계 길이, 10절 링크를 검사한다. 걸리면 이유를 한 줄씩 쓰고 exit 1
+  records.py topic <주제>     그 주제의 기록을 줄 번호와 함께 모두 보여 준다. "미분류"면 종류나 주제가 없는 옛 기록
+  records.py compare          앞 세션이 새로 쓴 인용·거둔 줄·긴 말을 원문과 나란히 모두 보여 준다(시작글에는 일부만 나온다)
+왜 9,000자인가: Claude Code는 훅이 넣는 글이 10,000자를 넘으면 앞 2,000자만 보여 준다(공식 문서, 바꿀 수 없음).
+한도는 훅 하나마다 따로다(공식 문서, 2026-12-04에 시험함). 그래서 조건과 실패는 훅 두 개로 나눠 보여 준다.
+줄이지 않는 것: 비교표·승인·상태, 인계, 아직 반영 안 한 사용자 말, 기록 지도의 모든 주제, [조건]·[실패] 줄. 나머지는 자리가 남는 만큼 보여 주고 위치를 적는다.
+줄 번호(L12)는 decisions.md의 줄 번호다. 더하기만 하는 파일이라 바뀌지 않는다.
+  (거둠 L12)      [끝남]·[취소] 줄에서만. 그 줄은 시작글에서 빠진다. 조건·실패이거나 사용자가 정한 줄이면 그 뒤에 사용자가 한 말의 인용이 있어야 한다.
+                  인용이 없으면 교대를 막고, 그 조건·실패는 시작글에 계속 나온다
+  (다시 적음 L12) 말머리를 붙여 다시 적었다는 표시. (L12)나 "L12 참고"는 참고일 뿐 아무것도 바꾸지 않는다
+말머리 없는 옛 기록은 decisions-index.tsv(줄 번호·종류·주제)로 주제를 붙인다. 원본은 고치지 않는다.
+"""
+import os, sys
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+sys.dont_write_bytecode = True                      # 프로젝트에 __pycache__를 만들지 않는다
+sys.path.insert(0, os.path.join(ROOT, ".claude", "scripts"))
+import harness_lib
 import json, os, re, subprocess, sys, time, unicodedata
-root, mode, head, extra = sys.argv[1:5]
+root = ROOT
+mode, head, extra = (sys.argv[1:4] + ["", "", ""])[:3]
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 LIMIT, HARD, MUST, HAND, HANDMAX, PAGES = 9000, 9500, 7500, 3500, 4500, 2
 IDX = ".claude/state/decisions-index.tsv"
@@ -31,7 +35,7 @@ def read(p):
     except (FileNotFoundError, IsADirectoryError): return None
 def git(*a): return subprocess.run(["git", "-C", root, "-c", "core.quotepath=false", *a], capture_output=True, text=True, errors="replace").stdout
 def run(name):
-    try: r = subprocess.run([os.path.join(root, ".claude/scripts", name)], capture_output=True, text=True, errors="replace", timeout=20)
+    try: r = harness_lib.run_py(root, ".claude/scripts/" + name, timeout=20)
     except Exception as e: return f"({name} 실행 못 함: {type(e).__name__})"
     return (r.stdout + r.stderr).strip()
 try: TOPICS = json.loads(read(".claude/harness.json") or "{}").get("topics") or []
@@ -236,7 +240,7 @@ def t_compare(base):
         if sum(map(size, keep)) + size(x) > 560: break
         keep.append(x)
     s = "=== 대조할 것 (원문과 맞춰 보고, 첫 답의 비교표 아래에 ‘기록 | 원문의 핵심 낱말 | 일치·다름’ 표로 적으세요) ===\n" + "\n".join(keep)
-    return s + (f"\n…외 {len(c) - len(keep)}건: .claude/scripts/records.sh compare" if len(keep) < len(c) else "")
+    return s + (f"\n…외 {len(c) - len(keep)}건: .claude/scripts/records.py compare" if len(keep) < len(c) else "")
 def prev():
     return (read(".claude/state/ctx/prev-start") or "").strip()
 def t_alerts():
@@ -245,7 +249,7 @@ def t_alerts():
 
 def must_one(base):
     a = ["=== 인계와 실제 비교 (일하기 전에 이 표를 사용자에게 보여 주세요) ==="]
-    t = run("resume-check.sh"); a.append(t if size(t) <= 1500 else t[:1500] + " …(길어서 줄임. resume-check.sh를 직접 실행하세요)")
+    t = run("resume-check.py"); a.append(t if size(t) <= 1500 else t[:1500] + " …(길어서 줄임. resume-check.py를 직접 실행하세요)")
     a += [x for x in (t_compare(base), t_alerts()) if x]
     st = [x for x in git("status", "--short").splitlines() if x.strip()]
     if st:
@@ -267,11 +271,11 @@ def hand_text(p):
     return join(p)
 HT = "=== 인계 (.claude/handoff/인계.md) ==="
 NT = "=== 아직 반영 안 한 사용자의 말 (.claude/handoff/사용자지시.md, 앞은 줄 번호) ==="
-MT = "=== 기록 지도 (decisions.md의 줄 번호. 필요한 것만 연다. 한 주제 모두: .claude/scripts/records.sh topic 주제) ==="
+MT = "=== 기록 지도 (decisions.md의 줄 번호. 필요한 것만 연다. 한 주제 모두: .claude/scripts/records.py topic 주제) ==="
 def where(p): return f"{len(p)}줄" + (f"(L{p[0][0]}~L{p[-1][0]})" if p else "")
 def t_note():
     pg, rest = paged()
-    return "조건과 실패는 따로 옵니다: " + " · ".join(f"시작글 {i + 2}/{PAGES + 1}에 {where(p)}" for i, p in enumerate(pg)) + ". 하나라도 안 보이면 일하기 전에 " + ", ".join(f".claude/scripts/records.sh conds {i + 2}" for i in range(PAGES)) + "을 실행해 읽으세요."
+    return "조건과 실패는 따로 옵니다: " + " · ".join(f"시작글 {i + 2}/{PAGES + 1}에 {where(p)}" for i, p in enumerate(pg)) + ". 하나라도 안 보이면 일하기 전에 " + ", ".join(f".claude/scripts/records.py conds {i + 2}" for i in range(PAGES)) + "을 실행해 읽으세요."
 def the_map():
     """기록 지도 → (긴 것, 짧은 것). 둘 다 모든 주제가 들어간다."""
     full, short = [], []
@@ -284,7 +288,7 @@ def the_map():
         short.append(f"[{t}] {len(g)}줄")
     end = []
     old = [r for r in live if not r.topic and r.n not in again]
-    if old: end.append(f"- 주제를 모르는 옛 기록 {len(old)}줄: L{old[0].n}~L{old[-1].n} 사이. 모두 보기: .claude/scripts/records.sh topic 미분류")
+    if old: end.append(f"- 주제를 모르는 옛 기록 {len(old)}줄: L{old[0].n}~L{old[-1].n} 사이. 모두 보기: .claude/scripts/records.py topic 미분류")
     shut = len(rows) - len(live)
     if shut: end.append(f"- 끝났거나 거둔 기록 {shut}줄: grep -n '\\[끝남\\]\\|\\[취소\\]' {D}")
     if ul and done: end.append(f"- 반영한 사용자의 말 1~{done}줄: {U}")
@@ -294,7 +298,7 @@ def the_map():
 if mode == "conds":
     agent = bool(re.fullmatch(r"a\d", head))
     i = int(head[1:]) - 1 if agent else int(head) - 2 if head.isdigit() else -1
-    if not 0 <= i < PAGES: print(f"사용법: records.sh conds 2~{PAGES + 1} 또는 a1~a{PAGES}", file=sys.stderr); sys.exit(2)
+    if not 0 <= i < PAGES: print(f"사용법: records.py conds 2~{PAGES + 1} 또는 a1~a{PAGES}", file=sys.stderr); sys.exit(2)
     # 서브에이전트는 역할과 무관한 주제(기본: backend-dev는 화면, frontend-dev는 서버)를 빼서 토큰을 아낀다.
     # harness.json의 agent_exclude_topics로 프로젝트마다 바꿀 수 있다. 주제 없는 옛 기록과 공통 주제는 항상 보낸다.
     use_pairs, skipped_n, excl = cpairs, 0, set()
@@ -311,9 +315,9 @@ if mode == "conds":
     out = [f"=== 지킬 조건과 실패한 방법 · 시작글 {i + 2}/{PAGES + 1} (decisions.md의 줄 번호. 글자 그대로) ==="]
     if agent:
         out = [f"=== 지킬 조건과 실패한 방법 · 에이전트용 {i + 1}/{PAGES} (decisions.md의 줄 번호. 글자 그대로) ===",
-               f"맡은 일과 관련된 것을 지키세요. 1/{PAGES}과 {PAGES}/{PAGES} 가운데 안 보이는 것이 있으면 일하기 전에 .claude/scripts/records.sh conds a1, a2로 읽고 보고하세요. 맡은 일이 조건과 어긋나면 그 일은 하지 말고 메인에 알리세요."]
+               f"맡은 일과 관련된 것을 지키세요. 1/{PAGES}과 {PAGES}/{PAGES} 가운데 안 보이는 것이 있으면 일하기 전에 .claude/scripts/records.py conds a1, a2로 읽고 보고하세요. 맡은 일이 조건과 어긋나면 그 일은 하지 말고 메인에 알리세요."]
         if skipped_n and i == 0:
-            out.append(f"(토큰 절약: {extra}와 무관한 주제({', '.join(sorted(excl))}) {skipped_n}줄 제외. 전체 보기: .claude/scripts/records.sh conds a1)")
+            out.append(f"(토큰 절약: {extra}와 무관한 주제({', '.join(sorted(excl))}) {skipped_n}줄 제외. 전체 보기: .claude/scripts/records.py conds a1)")
     if rest and i == PAGES - 1: out.append(f"!! 자리가 모자라 {len(rest)}줄이 빠졌습니다. 일하기 전에 {D}의 L{rest[0][0]}부터 조건과 실패를 읽고 사용자에게 알리세요.")
     out.append(t_conds(pg[i]) or ("없음" if not use_pairs else "이 글에 더 적을 것이 없습니다."))
     print("\n".join(out)); sys.exit(0)
@@ -339,7 +343,7 @@ if mode == "start":
     # 남는 자리: 긴 지도 → 최근 사용자 말 → 최근 기록 → 최근 커밋
     M = mfull if size(mfull) - size(mshort) <= room else mshort
     room -= size(M) - size(mshort)
-    if M != mfull: less.append("기록 지도의 줄 번호(.claude/scripts/records.sh topic 주제)")
+    if M != mfull: less.append("기록 지도의 줄 번호(.claude/scripts/records.py topic 주제)")
     rec = []
     for n, x in reversed([w for w in words if w[0] <= done and w[1].startswith((">", "###"))]):
         if size(t_words(rec)) + size(x) + 8 > min(800, room - 60): break
@@ -370,7 +374,7 @@ if mode == "start":
         s += f"\n!! 시작글이 잘렸습니다. {H}, {U}, {D}를 직접 읽으세요."
     print(s); sys.exit(0)
 
-# harness_lib.py의 KNOWN(2절)과 확장자를 같게 둔다(harness-test.sh가 본다)
+# harness_lib.py의 KNOWN(2절)과 확장자를 같게 둔다(harness-test.py가 본다)
 KNOWN = r"\.(md|txt|py|tsx?|jsx?|mjs|json|jsonl|ya?ml|sql|sh|css|html?|toml|env|conf|csv|tsv|xlsx?|pdf|png|jpe?g|svg|lock|ini|zip|tar|t?gz|docx?|pptx?|hwpx?|drawio)$"
 def is_path(whole, path):
     """user.role이나 application/json 같은 것은 파일로 보지 않는다."""
@@ -512,5 +516,4 @@ if mode == "check":
                 bad.append(f"10절에 긴 파일을 통째로 적었습니다: {path}({len(t)}자) → 절이나 줄을 적으세요. 예: `{path}:10~40`")
     for x in dict.fromkeys(note): print("알림: " + x, file=sys.stderr)
     print("\n".join(dict.fromkeys(bad))); sys.exit(1 if bad else 0)
-print("사용법: records.sh start <머리글> | conds 2|3 | check | topic <주제> | compare", file=sys.stderr); sys.exit(2)
-PYEOF
+print("사용법: records.py start <머리글> | conds 2|3 | check | topic <주제> | compare", file=sys.stderr); sys.exit(2)

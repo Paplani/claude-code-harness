@@ -1,12 +1,12 @@
-#!/usr/bin/env bash
-# 구현과 검토에 쓴 토큰을 같은 방법으로 잰다: 새 입력 + 출력 + 캐시 쓰기 (캐시 읽기는 뺀다).
-#   구현 = context-guard.sh가 적어 둔 이 프로젝트의 메인·에이전트 대화 기록.  검토 = review-usage.log(Codex·Neon은 그 계정 한도라 따로 한 줄, 비율에 넣지 않음).
-# 사용법: .claude/scripts/token-report.sh [검토 비율 기준 %, 기본 30]
-set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-exec python3 -I - "$ROOT" "${1:-30}" <<'PYEOF'
+#!/usr/bin/env python3
+"""구현과 검토에 쓴 토큰을 같은 방법으로 잰다: 새 입력 + 출력 + 캐시 쓰기 (캐시 읽기는 뺀다).
+  구현 = context-guard.py가 적어 둔 이 프로젝트의 메인·에이전트 대화 기록.  검토 = review-usage.log(Codex·Neon은 그 계정 한도라 따로 한 줄, 비율에 넣지 않음).
+사용법: .claude/scripts/token-report.py [검토 비율 기준 %, 기본 30]
+"""
+import os, sys
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import glob, json, os, sys
-root, limit = sys.argv[1], float(sys.argv[2])
+root, limit = ROOT, float(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else "30")
 def total(paths):
     seen = {}
     for p in paths:
@@ -48,4 +48,3 @@ if not M + A: print("\n구현 토큰 기록이 없어 비율을 알 수 없습�
 pct = rv * 100 / (M + A)
 print(f"\n검토 비율 {pct:.1f}% (기준 {limit:g}%) — " + ("기준 안" if pct <= limit else "**기준을 넘음. 검토를 빼지 말고 사용자에게 알리세요**"))
 if miss: print(f"잰 값이 없는 검토 {miss}번은 빠져 있습니다.")
-PYEOF

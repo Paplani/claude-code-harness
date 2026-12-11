@@ -1,4 +1,4 @@
-"""PreToolUse 훅 본체 (protect.sh가 python3 -I로 실행). 프로젝트마다 다른 값은 .claude/harness.json에서 읽는다.
+"""PreToolUse 훅 본체 (protect-hook.py가 python3 -I로 실행). 프로젝트마다 다른 값은 .claude/harness.json에서 읽는다.
 
 막는 것 (exit 2 + stderr 사유):
   1. 보호 파일 쓰기: harness.json의 protected, .env·.env.*(.env.example 제외), .claude/handoff/의 사용자지시.md·승인기록.md,
@@ -7,7 +7,7 @@
   3. 서브에이전트 쓰기 범위 (harness.json의 scope. 공통 허용: .claude/state/reports/, 저장소 밖)
   4. 작업을 지울 수 있는 Git 명령, DB 통째 삭제
   5. .env 내용 출력
-  6. 사용자 전용 승인 스크립트 실행(agy-bridge.sh, approve.sh): 세션이 스스로 승인하지 못하게
+  6. 사용자 전용 승인 스크립트 실행(agy-bridge.py, approve.py): 세션이 스스로 승인하지 못하게
 
 묻는 것 (exit 0 + permissionDecision "ask": 사용자에게 확인 창이 뜬다):
   대화형 세션이 하네스 파일(HARNESS)을 고치거나 지우려 할 때. 무인 실행에서는 위 1번대로 막는다.
@@ -18,14 +18,14 @@ Bash는 따옴표·heredoc·주석·줄 잇기를 해석해 명령 단위로 본
 따옴표 "..." 안의 명령 치환은 바깥 명령에서 자리표(SUBPH, $가 든 낱말)로 바꾼다. 안쪽 따옴표 때문에 바깥 명령을 잘못 끊지 않게 하려는 것이다.
 해석하지 못한 명령(따옴표가 맞지 않음 등)은 막는다.
 한계: 스크립트 파일 안에서 하는 쓰기, 명령 치환으로 만든 경로(rm "$(printf 경로)" 등)와 펼치지 못한 변수 경로, 꼬인 명령은 보지 못한다. 실수 방지용이다.
-예외가 나면 exit 1로 끝나고 protect.sh가 쓰기·명령을 막는다(읽기는 지나간다).
+예외가 나면 exit 1로 끝나고 protect-hook.py가 쓰기·명령을 막는다(읽기는 지나간다).
 """
 import glob, hashlib, json, os, re, shlex, sys, unicodedata
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, ".claude", "scripts"))
 sys.dont_write_bytecode = True   # 프로젝트에 __pycache__를 만들지 않는다
-import harness_lib  # 쓰기 범위 판정(scope-check.sh와 같은 규칙)
+import harness_lib  # 쓰기 범위 판정(scope-check.py와 같은 규칙)
 UNATTENDED = os.environ.get("HARNESS_UNATTENDED") == "1"
 DEV = os.environ.get("HARNESS_DEV") == "1"   # 하네스 자체를 고치는 중(사용자가 터미널에서 켠다): 하네스 파일 확인 창을 띄우지 않는다
 ASK = []                                       # 대화형에서 고치려는 하네스 파일. 막지 않고 끝에 사용자 확인 창을 띄운다(main)
@@ -86,7 +86,7 @@ def canon(s):
     return {x.replace(" ", ""): x for x in ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준")}.get(k, unicodedata.normalize("NFC", s).strip())
 
 def approvals():
-    """승인기록.md의 줄: - 시각 | 이름 | 승인 또는 취소 | 요약 해시 | 세션. 훅(record-user.sh)만 쓴다."""
+    """승인기록.md의 줄: - 시각 | 이름 | 승인 또는 취소 | 요약 해시 | 세션. 훅(record-user.py)만 쓴다."""
     out = {}
     try:
         with open(os.path.join(ROOT, APPROVALS), encoding="utf-8") as f: lines = f.read().splitlines()
@@ -382,10 +382,11 @@ def check_segment(seg, cur_cwd, agent):
         nxt = args[0] if os.path.isabs(args[0]) else os.path.join(cur_cwd or ROOT, args[0])
         return os.path.normpath(os.path.expanduser(nxt))
 
-    # 승인을 적는 스크립트(Antigravity용 agy-bridge.sh, 사용자 터미널용 approve.sh)는 Claude 세션이 실행하지 못한다(자체 승인 방지)
-    SELF = ("agy-bridge.sh", "approve.sh")
+    # 승인을 적는 스크립트(Antigravity용 agy-bridge.py, 사용자 터미널용 approve.py)는 Claude 세션이 실행하지 못한다(자체 승인 방지)
+    #   직접 실행(.claude/scripts/approve.py, ./…, 절대 경로)과 실행기를 거친 실행(python3 [-I] …, python …, bash … 등)을 모두 막는다
+    SELF = ("agy-bridge.py", "approve.py")
     hit = name if name in SELF else next((os.path.basename(x) for x in args if os.path.basename(x) in SELF), "") \
-        if name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec") else ""
+        if name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec") or re.match(r"python[0-9.]*$", name) else ""
     if hit:
         block(f"{hit}는 사용자와 외부 오케스트레이터(Antigravity) 전용입니다. Claude 세션은 실행할 수 없습니다(자체 승인 방지)")
 
