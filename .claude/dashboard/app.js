@@ -205,6 +205,17 @@ function buildSceneSvg(roomId) {
       svgEl("circle", { cx: 108, cy: 34, r: 6, class: "svg-screen" }),
       svgEl("line", { x1: 116, y1: 42, x2: 124, y2: 50, stroke: "#575249", "stroke-width": 3, "stroke-linecap": "round" })
     );
+  } else if (roomId === "general") {
+    // 일반실: 쌓인 상자 + 공구 (방이 없는 에이전트가 모두 여기서 일함)
+    svg.append(
+      svgEl("rect", { x: 36, y: 30, width: 34, height: 24, rx: 2, fill: "#ffffff", stroke: "#878074", "stroke-width": 2 }),
+      svgEl("rect", { x: 42, y: 36, width: 22, height: 3.5, rx: 1, class: "svg-accent svg-bar" }),
+      svgEl("rect", { x: 74, y: 22, width: 30, height: 32, rx: 2, fill: "#ffffff", stroke: "#878074", "stroke-width": 2 }),
+      svgEl("rect", { x: 80, y: 29, width: 18, height: 3.5, rx: 1, fill: "#b5ae9f" }),
+      svgEl("rect", { x: 80, y: 36, width: 14, height: 3.5, rx: 1, class: "svg-accent svg-bar svg-bar-2" }),
+      svgEl("rect", { x: 110, y: 36, width: 20, height: 18, rx: 3, class: "svg-screen", stroke: "#878074", "stroke-width": 1.5 }),
+      svgEl("rect", { x: 115, y: 42, width: 10, height: 3, rx: 1, class: "svg-accent" })
+    );
   } else {
     // Review실: 원문 문서 + 검토 도장
     svg.append(

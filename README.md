@@ -262,7 +262,7 @@ flowchart LR
 
 ### 대시보드
 
-진행 상태를 브라우저에서 볼 수 있습니다. 읽기 전용이고 내 컴퓨터에서만 열립니다.
+진행 상태를 브라우저에서 볼 수 있습니다. 읽기 전용이고 내 컴퓨터에서만 열립니다. 역할별 방(Main, research-doc, backend-dev, frontend-dev, qa, Review)에 누가 일하는지 보이고, 방이 따로 없는 에이전트는 General 방에 모입니다.
 
 ```bash
 python3 .claude/dashboard/server.py          # http://localhost:8765

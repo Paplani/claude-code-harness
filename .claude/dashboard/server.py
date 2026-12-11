@@ -9,7 +9,7 @@
 - .env 계열과 사용자지시.md는 열지 않는다. 모든 파일 읽기가 Reader.path() 한 곳을 지나고, 거기서 막는다.
 - 판정은 하네스와 같게 한다.
   설계 확인: protect.py처럼 마지막 기록이 '승인'이고 지문이 지금 설계_요약.md와 같아야 통과.
-  검토 작업: done이 없고 pid가 살아 있으면 WORKING. pid가 죽었으면 claude-review.sh처럼 결과 없이 멈춘 것으로 본다.
+  검토 작업: done이 없고 pid가 살아 있으면 WORKING. pid가 죽었으면 claude-review.py처럼 결과 없이 멈춘 것으로 본다.
   에이전트·메인: 마지막 기록(at)이 60초 안이면 WORKING.
 - --demo: 임시 폴더에 하네스와 같은 형식으로 가짜 상태 파일을 쓰고 1.2초마다 바꾼다. 화면은 실제와 같은 읽기 코드로 그린다.
 """
@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ACTIVE_SEC = 60            # 이 시간 안에 기록이 갱신됐으면 WORKING
+AGENT_ACTIVE_SEC = 300     # 에이전트 기록은 도구를 쓸 때만 갱신된다. 긴 글을 쓰는 동안 몇 분 조용해도 WORKING으로 둔다
 MAX_REPORT = 512 * 1024    # 보고서 미리보기는 앞 512KB까지
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -52,8 +53,10 @@ ROOMS = (  # (id, 이름, 하는 일, 이 방에 앉는 에이전트 type)
     ("frontend-dev", "frontend-dev", "화면 구현", ("frontend-dev",)),
     ("qa", "qa", "시험·검수", ("qa",)),
     ("review", "Review", "triage · 독립 검토", ("triage",)),
+    ("general", "General", "일반 에이전트 · 방이 없는 type 모두", ("*",)),   # "*" = 다른 방에 없는 type
 )
-ROOM_OF = {t: rid for rid, _, _, types in ROOMS for t in types}
+ROOM_OF = {t: rid for rid, _, _, types in ROOMS for t in types if t != "*"}
+CATCH_ALL = any("*" in types for *_, types in ROOMS)
 SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 JOB_NAME = re.compile(r"[0-9]{8}-[0-9]{6}_[0-9]+")
 
@@ -73,7 +76,7 @@ def as_int(v):
 
 
 def iso_ts(s):
-    """context-guard.sh의 date '+%Y-%m-%dT%H:%M:%S%z' 형식."""
+    """context-guard.py가 적는 시각 형식(%Y-%m-%dT%H:%M:%S%z)."""
     try:
         return datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z").timestamp()
     except (TypeError, ValueError):
@@ -180,7 +183,7 @@ def thresholds(rd):
 
 
 def canon(s):
-    """record-user.sh·protect.py와 같은 이름 맞추기('관문 0' → '관문 ⓪')."""
+    """record-user.py·protect.py와 같은 이름 맞추기('관문 0' → '관문 ⓪')."""
     k = re.sub(r"관문([0-3])", lambda m: "관문" + "⓪①②③"[int(m.group(1))], re.sub(r"\s+", "", nfc(s)))
     return {x.replace(" ", ""): x for x in NAMES}.get(k, nfc(s).strip())
 
@@ -298,7 +301,7 @@ def agents(rd, now):
             target = ""
         activity = f"{tool} · {target}" if (tool and target) else tool
         out.append({"id": str(d.get("agent") or n[:-5])[:8], "type": str(d.get("type") or "?"),
-                    "tokens": as_int(d.get("tokens")), "age": age, "working": age is not None and age <= ACTIVE_SEC,
+                    "tokens": as_int(d.get("tokens")), "age": age, "working": age is not None and age <= AGENT_ACTIVE_SEC,
                     "model": short_model(raw_model), "model_raw": raw_model, "effort": norm_effort(d.get("effort"), raw_model),
                     "activity": activity})
     out.sort(key=lambda a: a["age"] if a["age"] is not None else 1e18)
@@ -436,7 +439,7 @@ def report(rd, name):
 
 
 def status_word(first):
-    """run.sh·chat.sh와 같게 읽는다: 첫 줄에서 ` 와 * 를 지우고 첫 낱말(`CONTINUE`, **GATE** 도 알아본다)."""
+    """run.py·chat.py와 같게 읽는다: 첫 줄에서 ` 와 * 를 지우고 첫 낱말(`CONTINUE`, **GATE** 도 알아본다)."""
     return (re.sub(r"[`*]", "", first).split() or [""])[0]
 
 
@@ -461,7 +464,7 @@ def collect(rd, demo):
                      model=ctx["model"], effort=ctx["effort"], activity=f"도구 · {ctx['tool']}" if ctx["tool"] else "",
                      note=ctx["note"], items=[{"kind": "session", "label": ctx["session"] or "—", "tool": ctx["tool"]}])
         else:
-            mine = [a for a in ags if a["type"] in types]
+            mine = [a for a in ags if a["type"] in types or ("*" in types and a["type"] not in ROOM_OF)]
             on = [a for a in mine if a["working"]]
             last = mine[0] if mine else None
             r.update(working=bool(on), tokens=last["tokens"] if last else None, limit=th["agent"],
@@ -487,7 +490,7 @@ def collect(rd, demo):
                     r["age"] = min(since)
         rooms.append(r)
 
-    others = [a for a in ags if a["type"] not in ROOM_OF and a["working"]]
+    others = [] if CATCH_ALL else [a for a in ags if a["type"] not in ROOM_OF and a["working"]]
     return {
         "now": now, "demo": demo, "root": os.path.basename(rd.root),
         "project": {"name": name, "unset": not name or "[채움]" in name, "profile": profile,
@@ -702,7 +705,7 @@ class Demo(threading.Thread):
         elif k == "swap":
             self.event("커밋 뒤 교대 알림(기준 400000)")
             self.dirty = 0
-            self.event("세션 종료(run.sh, status=CONTINUE)")
+            self.event("세션 종료(run.py, status=CONTINUE)")
             self.write_main(back=ACTIVE_SEC + 1)
             self.sid, self.main = str(uuid.uuid4()), 38000
             self.put(".claude/state/ctx/current-session", self.sid + "\n")
@@ -716,8 +719,8 @@ class Demo(threading.Thread):
         for a in s.get("do", ()):
             self.act(a)
         work = set(s.get("work", ()))
-        for typ in self.active - work:   # 일을 마친 에이전트: 마지막 기록을 61초 전으로 돌려 바로 IDLE로 보이게
-            self.write_agent(typ, back=ACTIVE_SEC + 1)
+        for typ in self.active - work:   # 일을 마친 에이전트: 마지막 기록을 기준 시간보다 1초 더 전으로 돌려 바로 IDLE로 보이게
+            self.write_agent(typ, back=AGENT_ACTIVE_SEC + 1)
         for typ in work - self.active:   # 새로 맡긴 일은 새 에이전트가 한다(agent_tokens로 정해 둔 것은 그대로)
             if typ not in self.preset:
                 self.agents[typ] = (uuid.uuid4().hex[:17], random.randint(12000, 30000))

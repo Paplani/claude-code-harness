@@ -141,7 +141,7 @@ h1.unset { color: var(--ink-3); font-weight: 500; }
 .dot-on { background: var(--ok); }
 .dot-off { background: var(--lamp-off); }
 
-/* 건축 평면도형 6컬럼 그리드: Main(6) / 문서(2)·백엔드(2)·프론트(2) / QA(3)·Review(3) */
+/* 건축 평면도형 6컬럼 그리드: Main(6) / 문서(2)·백엔드(2)·프론트(2) / QA(2)·Review(2)·General(2) */
 .board {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -167,7 +167,6 @@ h1.unset { color: var(--ink-3); font-weight: 500; }
   min-width: 0;
 }
 .room[data-room="main"] { grid-column: span 6; }
-.room[data-room="qa"], .room[data-room="review"] { grid-column: span 3; }
 
 .room.on {
   background: var(--surface);
@@ -303,7 +302,7 @@ h1.unset { color: var(--ink-3); font-weight: 500; }
   .top { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .gates { grid-template-columns: repeat(5, minmax(130px, 1fr)); overflow-x: auto; }
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .room, .room[data-room="main"], .room[data-room="qa"], .room[data-room="review"] { grid-column: span 1; }
+  .room { grid-column: span 1; }
   .room[data-room="main"] { grid-column: span 2; }
   .side { grid-template-columns: minmax(0, 1fr); }
 }
