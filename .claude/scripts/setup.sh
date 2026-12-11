@@ -71,4 +71,10 @@ if add:
 os.makedirs(P(".claude/state/reports"), exist_ok=True)
 if not os.path.exists(P(".claude/state/status")): open(P(".claude/state/status"), "w").write("GATE\n하네스 확인 — 새 세션에서 훅 확인\n")
 print(f"허용 명령 {len(c['allow'])}개, Git 제외 {len(add)}개 적용")
+# 교대 기준은 훅이 모델의 컨텍스트 크기를 알 수 없어 고정값이다. 맞지 않는 모델이면 교대 없이 압축만 일어나므로 미리 알린다
+try:
+    conf = dict(x.split("=", 1) for x in open(P(".claude/hooks/ctx.conf"), encoding="utf-8").read().splitlines() if "=" in x and not x.startswith("#"))
+    print(f"알림: 세션 교대 기준은 {int(conf['CTX_SOFT_TOKENS']):,}·{int(conf['CTX_TOKENS']):,} 토큰으로, 컨텍스트 100만 토큰 모델에 맞춰져 있습니다. "
+          "더 작은 모델을 쓰면 교대 전에 자동 압축이 먼저 일어나니 .claude/hooks/ctx.conf의 숫자를 낮추세요.")
+except Exception: pass
 PYEOF

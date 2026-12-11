@@ -2,6 +2,7 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v7.1 | 2026-12-11 | 1인용 보강: 같은 폴더에 Claude 세션이 둘 열리면 시작 훅이 기준 파일(`start-commit`·`current-session`)을 덮어쓰지 않고 알림(`ctx/owner`), `chat.sh` 잠금(`chat.lock`), 대화형에서 하네스 파일을 고치려 하면 사용자 확인 창(`HARNESS_DEV=1`로 끔. 무인 실행은 전처럼 막음), 교대 기준보다 일찍 압축되면 모델 크기 원인과 `ctx.conf` 안내·`setup.sh` 안내, `run.sh`는 상태 파일이 없으면 시작하지 않음, 터미널 승인 명령 `approve.sh [--run]` 추가(Claude 세션은 실행 불가), README를 사용자 안내 순서로 다시 씀 |
 | v7.0 | 2026-12-09 | 메인 경량화·Antigravity 오케스트레이터·난이도 라우팅 완성: `CLAUDE.md` 온디맨드 분리(`.claude/docs/{review,handoff-detail,unattended,agy-orchestrator}.md`), `research-doc`·`triage` 에이전트 추가, 관문 자동 취합 `gate-pack.sh` 추가, `agy-bridge.sh brief`(Antigravity 새 대화·`/compact` 복원), `claude-review.sh` 미구독 엔진 건너뛰기(`review_skip`/`REVIEW_SKIP`), 난이도별 S/M/L 라우팅 및 `harness.json` `"profile": "full"|"lite"` 지원 |
 | v6.8 | 2026-12-09 | 보완판: 관문 ⓪ 훅 강제(`관문 ⓪ 승인` 전 설계 문서 쓰기 차단), `SubagentStart` 역할별 주제 필터링(`agent_exclude_topics`), 서브에이전트 모델·effort 고정 해제 및 난이도별 자율 선택, 소규모 수정(1~2파일) 메인 직접 처리 및 업무 계약/UI 세부 자율성 분리, `CLAUDE.md` 변경 이력 분리, `claude-review.sh` 결과 파일명 길이 제한(`ENAMETOOLONG` 방지), `protect.py` `_성공기준.md` 무인 보호 및 `agy-bridge.sh` 자체 실행 차단, `agy-bridge.sh`(Antigravity 단일 창 브리지) 추가 및 수정 2회 연속 실패 시 `BLOCKED` 에스컬레이션, `setup.sh` 양방향 겹침·`ignore` 충돌·`.gitignore` 생성 보강, `handoff-commit.sh` 비밀·대용량 파일 커밋 전 차단, 2차 실습 회고 4가지(`lead.md`·`qa.md`) 반영 |
 | v6.7.2 | 2026-12-06 | 공개판: 개인 환경에 묶인 문구 정리(검토 모델 이름은 환경 변수, Codex·Neon이 없으면 Opus), 리눅스에서도 도는 시험, README·라이선스·GitHub Actions 시험 |
