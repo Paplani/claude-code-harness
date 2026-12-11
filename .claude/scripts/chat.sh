@@ -5,6 +5,7 @@
 #         → 세션이 인계.md를 갱신·커밋하고 응답을 끝냄 → swap-on-stop.sh(Stop 훅)가 그 claude를 끝냄
 #         → 이 스크립트가 표시를 지우고 새 세션을 띄움(SessionStart 훅이 인계 파일을 넣음)
 #   멈춤: 사용자가 직접 claude를 끝냄(표시 없음) / 교대가 CHAT_MAX_SWAPS(기본 10)회에 닿음
+#   잠금: .claude/state/chat.lock — chat.sh가 두 개 동시에 돌지 않게 한다.
 # 환경변수: CHAT_MAX_SWAPS(교대 기준은 .claude/hooks/ctx.conf에서만 바꾼다), CHAT_CLAUDE(시험용 대체 명령)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -30,6 +31,18 @@ for a in "$@"; do
       echo "chat.sh: '$a'는 쓸 수 없습니다(교대 때마다 다시 적용됨). 모델 등 옵션만 넘기세요." >&2; exit 2 ;;
   esac
 done
+
+# ---- 잠금: chat.sh가 두 개 동시에 돌지 않게 한다(run.sh의 run.lock과 같은 방식. 남아 있으면 그 pid가 살아 있는지 보고 지운다) ----
+LOCK="$ROOT/.claude/state/chat.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  op="$(cat "$LOCK/pid" 2>/dev/null)"
+  [[ -n "$op" ]] || { sleep 2; op="$(cat "$LOCK/pid" 2>/dev/null)"; }   # 다른 chat.sh가 막 만든 잠금일 수 있다
+  if [[ "$op" =~ ^[0-9]+$ ]] && kill -0 "$op" 2>/dev/null; then
+    echo "chat.sh: 이 폴더에서 이미 chat.sh가 실행 중입니다(pid $op). 메인 세션은 한 번에 하나만 엽니다." >&2; exit 2
+  fi
+  rm -rf "$LOCK"; mkdir "$LOCK" || exit 2
+fi
+echo $$ > "$LOCK/pid"; trap 'rm -rf "$LOCK"' EXIT
 
 [[ -f "$MARK" ]] && { log "시작 시 남아 있던 교대 표시 삭제: $(cat "$MARK")"; rm -f "$MARK"; }
 

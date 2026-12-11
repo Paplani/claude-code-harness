@@ -2,6 +2,7 @@
 # Antigravity(외부 오케스트레이터)와 Claude Code 하네스를 잇는 브리지 스크립트.
 # 사용자가 Antigravity 창에서 승인·지시를 내리면, 터미널을 옮기지 않고 하네스 규격 그대로 기록하고 run.sh를 이어갈 수 있게 한다.
 # Claude 세션은 protect.py가 이 스크립트의 실행을 막는다(자체 승인 방지).
+# 사용자가 터미널에서 승인할 때는 approve.sh를 쓴다(이 스크립트의 approve --continue를 부르고 출처를 "터미널"로 남긴다).
 #
 # 사용법:
 #   .claude/scripts/agy-bridge.sh say "<사용자의 말>"
@@ -24,6 +25,8 @@ A = os.path.join(root, ".claude/handoff/승인기록.md")
 S = os.path.join(root, ".claude/state/status")
 C = os.path.join(root, ".claude/state/ctx")
 KNOWN = ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준", "제출 전", "문제 확정")
+# 기록에 남길 출처. 기본은 agy(Antigravity), approve.sh는 "터미널"로 부른다
+SRC = re.sub(r"[^0-9A-Za-z가-힣_-]", "", unicodedata.normalize("NFC", os.environ.get("BRIDGE_SOURCE", "")))[:12] or "agy"
 
 
 def nfc(s):
@@ -68,7 +71,7 @@ def append_user(text):
             f.write("# 사용자 지시\n\n훅이 사용자의 말을 그대로 적는 파일입니다. 세션은 고치지 못합니다. 사용자는 맨 끝에 직접 덧붙일 수 있습니다.\n")
     before_lines = len(open(U, encoding="utf-8").read().splitlines())
     quoted = "\n".join("> " + ln for ln in nfc(text).splitlines())
-    block = f"\n### {time.strftime('%F %T')} · 채팅(agy) · 세션 agy\n{quoted}\n"
+    block = f"\n### {time.strftime('%F %T')} · 채팅({SRC}) · 세션 {SRC}\n{quoted}\n"
     with open(U, "a", encoding="utf-8") as f:
         f.write(block)
     raw_after = open(U, "rb").read()
@@ -87,7 +90,7 @@ def append_approval(name, kind):
     with open(A, "a", encoding="utf-8") as f:
         if new:
             f.write("# 승인 기록\n\n훅이 사용자의 승인을 적는 파일입니다. 세션은 고치지 못합니다. (시각 | 이름 | 승인·취소 | 설계_요약.md 지문 | 세션)\n\n")
-        f.write(f"- {time.strftime('%F %T')} | {name} | {kind} | {h} | agy\n")
+        f.write(f"- {time.strftime('%F %T')} | {name} | {kind} | {h} | {SRC}\n")
     return h
 
 

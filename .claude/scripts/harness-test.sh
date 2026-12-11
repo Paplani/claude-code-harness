@@ -726,6 +726,77 @@ jq '.profile="weird"' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claud
 jq '.profile="full" | .review_skip=["unknown"]' "$P/.claude/harness.json" > "$T/j" && cp "$T/j" "$P/.claude/harness.json"
 "$P/.claude/scripts/setup.sh" --check > /dev/null 2>&1; want "$?" 1 "잘못된 review_skip은 걸림"
 
+# ---------- v7.1: 둘째 창, 하네스 파일 확인 창, run.sh 상태 파일, approve.sh, chat.sh 잠금 ----------
+start2() { jq -nc --arg s "$1" --arg i "$2" '{source:$s,session_id:$i}' | "$P/.claude/hooks/session-start.sh"; }
+cx() { cat "$P/.claude/state/ctx/$1" 2>/dev/null; }
+pn() { ps -o comm= -p "$1" 2>/dev/null | sed 's|.*/||; s|^-||'; }
+# 둘째 창: 다른 claude 프로세스가 살아 있으면 기준 파일을 덮어쓰지 않고 알린다
+fresh; start2 startup s1 > /dev/null; C0="$(cx start-commit)"; has "$(cx owner)" "s1 " "시작 훅이 세션 주인을 적음"
+echo z >> "$P/docs/a.md"; commit
+sleep 300 & LIVE=$!; for _ in 1 2 3 4 5 6 7 8 9 10; do [[ "$(pn "$LIVE")" == sleep ]] && break; sleep 0.3; done
+printf 'other123456 %s sleep\n' "$LIVE" > "$P/.claude/state/ctx/owner"
+OUT="$(start2 startup s2)"; has "$OUT" "다른 Claude 세션" "둘째 창: 시작글에 알림"; has "$OUT" "pid $LIVE" "둘째 창: 열려 있는 세션의 pid를 알림"
+want "$(cx start-commit)" "$C0" "둘째 창: 시작 커밋을 덮어쓰지 않음"; want "$(cx current-session)" s1 "둘째 창: 지금 세션을 덮어쓰지 않음"; has "$(cx owner)" "other123456" "둘째 창: 세션 주인을 바꾸지 않음"
+has "$(start2 clear s2)" "다른 Claude 세션" "둘째 창: /clear 해도 다른 세션이 살아 있으면 다시 알림"; want "$(cx current-session)" s1 "둘째 창: /clear 해도 지금 세션을 덮어쓰지 않음"
+OUT="$(HARNESS_UNATTENDED=1 start2 startup s3)"; hasnt "$OUT" "다른 Claude 세션" "무인 실행은 대화 창이 살아 있어도 알리지 않음"; want "$(cx current-session)" s3 "무인 실행은 지금 세션을 이어받음"
+printf 'other123456 %s 다른이름\n' "$LIVE" > "$P/.claude/state/ctx/owner"; echo z >> "$P/docs/a.md"; commit
+hasnt "$(start2 startup s4)" "다른 Claude 세션" "pid가 살아 있어도 프로세스 이름이 다르면(pid 재사용) 알리지 않음"; want "$(cx current-session)" s4 "이름이 다르면 이어받음"; want "$(cx start-commit)" "$(git -C "$P" rev-parse HEAD)" "이어받으면 시작 커밋을 새로 적음"
+printf 'other123456 %s sleep\n' "$LIVE" > "$P/.claude/state/ctx/owner"; { kill "$LIVE"; wait "$LIVE"; } 2>/dev/null
+hasnt "$(start2 startup s5)" "다른 Claude 세션" "앞 세션이 끝났으면 알리지 않음"; want "$(cx current-session)" s5 "앞 세션이 끝났으면 이어받음"; has "$(cx owner)" "s5 " "앞 세션이 끝났으면 세션 주인이 바뀜"
+# 하네스 파일: 대화형에서는 막지 않고 사용자 확인 창을 띄운다
+dec() { jq -r '.hookSpecificOutput.permissionDecision // empty' "$T/o" 2>/dev/null; }
+fresh; want "$(wr .claude/harness.json)" 0 "대화형: 하네스 파일 쓰기를 막지는 않음"; want "$(dec)" ask "대화형: 하네스 파일은 사용자 확인 창"
+has "$(jq -r '.hookSpecificOutput.permissionDecisionReason' "$T/o")" ".claude/harness.json" "확인 창에 파일 이름이 나옴"; want "$(jq -r '.hookSpecificOutput.hookEventName' "$T/o")" PreToolUse "확인 창 출력의 훅 이름"
+for f in CLAUDE.md .claude/settings.json .claude/hooks/protect.py .claude/hooks/ctx.conf .claude/scripts/run.sh .claude/agents/qa.md .claude/prompts/lead.md .claude/docs/review.md .claude/handoff/_양식.md; do
+  wr "$f" > /dev/null; want "$(dec)" ask "하네스 파일은 확인 창: $f"
+done
+for f in docs/a.md .claude/handoff/인계.md 요구사항.md; do want "$(wr "$f")" 0 "하네스 파일이 아니면 그대로 지나감: $f"; want "$(dec)" "" "하네스 파일이 아니면 묻지 않음: $f"; done
+want "$(sh_ 'echo x >> .claude/hooks/ctx.conf')" 0 "Bash로 하네스 파일을 고쳐도 막지는 않음"; want "$(dec)" ask "Bash 리다이렉트도 확인 창"
+sh_ 'sed -i.bak s/a/b/ .claude/harness.json' > /dev/null; want "$(dec)" ask "sed -i도 확인 창"
+sh_ 'rm -rf .claude/hooks' > /dev/null; want "$(dec)" ask "하네스 폴더를 지워도 확인 창"
+sh_ 'mv .claude/agents docs/옮김' > /dev/null; want "$(dec)" ask "하네스 폴더를 옮겨도 확인 창"
+sh_ 'cat .claude/harness.json' > /dev/null; want "$(dec)" "" "하네스 파일 읽기는 묻지 않음"
+want "$(HARNESS_DEV=1 wr .claude/harness.json)" 0 "HARNESS_DEV=1이면 지나감"; want "$(dec)" "" "HARNESS_DEV=1이면 묻지 않음"
+want "$(HARNESS_UNATTENDED=1 wr .claude/harness.json)" 2 "무인 실행에서는 확인 창이 아니라 막음"; want "$(dec)" "" "막을 때는 확인 창 출력이 없음"
+want "$(wr .claude/harness.json backend-dev)" 2 "서브에이전트의 하네스 파일 쓰기는 범위 밖이라 막음"
+# approve.sh: 사용자가 터미널에서 승인 + CONTINUE. Claude 세션은 실행하지 못한다
+fresh
+for c in ".claude/scripts/approve.sh '관문 1'" "bash .claude/scripts/approve.sh --run '관문 1'" "sh .claude/scripts/approve.sh 설계 확인"; do
+  want "$(sh_ "$c")" 2 "Claude 세션은 approve.sh를 실행 못 함: $c"
+done
+want "$(sh_ 'cat .claude/scripts/approve.sh')" 0 "approve.sh 읽기는 허용"
+"$P/.claude/scripts/approve.sh" > /dev/null 2>&1; want "$?" 2 "approve.sh: 관문 이름이 없으면 사용법"
+"$P/.claude/scripts/approve.sh" "없는 관문" > /dev/null 2>&1; want "$?" 2 "approve.sh: 모르는 관문은 거절"
+"$P/.claude/scripts/approve.sh" "설계 확인" > /dev/null 2>&1; want "$?" 2 "approve.sh: 설계_요약.md가 없으면 설계 확인을 거절"
+printf 'GATE\n관문 ① 승인 대기\n' > "$P/.claude/state/status"
+"$P/.claude/scripts/approve.sh" "관문 1" "로고는 그대로" > "$T/o" 2>&1; want "$?" 0 "approve.sh 승인 성공: $(cat "$T/o")"
+want "$(head -n 1 "$P/.claude/state/status")" CONTINUE "approve.sh가 status를 CONTINUE로"
+has "$(tail -n 1 "$P/.claude/handoff/승인기록.md")" "| 관문 ① | 승인 |" "approve.sh가 승인 기록을 남김"; has "$(tail -n 1 "$P/.claude/handoff/승인기록.md")" "| 터미널" "승인 기록의 출처가 터미널"
+has "$(cat "$P/.claude/handoff/사용자지시.md")" "채팅(터미널)" "사용자지시.md에 출처가 터미널로 남음"; has "$(cat "$P/.claude/handoff/사용자지시.md")" "> 로고는 그대로" "추가 지시도 남음"
+want "$(wr backend/a.py)" 2 "관문 승인만으로는 앱 코드가 열리지 않음"
+echo 요약 > "$P/설계_요약.md"; "$P/.claude/scripts/approve.sh" "설계 확인" > /dev/null 2>&1; want "$?" 0 "approve.sh 설계 확인 승인"; want "$(wr backend/a.py)" 0 "approve.sh 설계 확인 뒤 앱 코드 쓰기 열림"
+"$P/.claude/scripts/agy-bridge.sh" approve "관문 2" > /dev/null 2>&1; has "$(tail -n 1 "$P/.claude/handoff/승인기록.md")" "| agy" "agy-bridge.sh를 직접 부르면 출처는 그대로 agy"
+# run.sh: 상태 파일이 없으면 CONTINUE로 만들어 시작하지 않는다
+fresh; mkdir -p "$T/fb"; printf '#!/bin/sh\nexit 0\n' > "$T/fb/claude"; chmod +x "$T/fb/claude"
+rm -f "$P/.claude/state/status"
+(cd "$P" && PATH="$T/fb:$PATH" .claude/scripts/run.sh 1 > "$T/o" 2>&1); want "$?" 2 "run.sh: 상태 파일이 없으면 시작하지 않음"
+has "$(cat "$T/o")" "setup.sh" "run.sh: setup.sh를 먼저 실행하라고 알림"; [[ ! -e "$P/.claude/state/status" ]] && say 1 "" || say 0 "run.sh: 상태 파일을 만들지 않음"
+printf 'GATE\n관문 ① 승인 대기\n' > "$P/.claude/state/status"; mkdir -p "$P/.claude/state/ctx"; printf 's1 %s %s\n' "$$" "$(pn $$)" > "$P/.claude/state/ctx/owner"
+(cd "$P" && PATH="$T/fb:$PATH" .claude/scripts/run.sh 1 > "$T/o" 2>&1); want "$?" 0 "run.sh: GATE면 일하지 않고 끝남"; has "$(cat "$T/o")" "status=GATE" "run.sh: 멈춘 이유를 알림"
+has "$(cat "$T/o")" "대화형 Claude 세션(pid $$)" "run.sh: 열려 있는 대화 창을 알림"; [[ ! -e "$P/.claude/state/run.lock" ]] && say 1 "" || say 0 "run.sh: 끝나면 잠금을 지움"
+# chat.sh: 두 개 동시에 돌지 않는다
+fresh; mkdir -p "$P/.claude/state/chat.lock"; echo $$ > "$P/.claude/state/chat.lock/pid"; mkdir -p "$P/.claude/state/ctx"; echo '{"session_id":"s1"}' > "$P/.claude/state/ctx/swap-requested"
+(cd "$P" && CHAT_CLAUDE=true .claude/scripts/chat.sh > "$T/o" 2>&1); want "$?" 2 "chat.sh: 이미 돌고 있으면 시작하지 않음"; has "$(cat "$T/o")" "이미 chat.sh" "chat.sh: 이미 돌고 있다고 알림"
+[[ -d "$P/.claude/state/chat.lock" && -f "$P/.claude/state/ctx/swap-requested" ]] && say 1 "" || say 0 "chat.sh: 돌고 있는 chat.sh의 잠금과 교대 표시를 건드리지 않음"
+sleep 0 & DEAD=$!; wait "$DEAD" 2>/dev/null; echo "$DEAD" > "$P/.claude/state/chat.lock/pid"
+(cd "$P" && CHAT_CLAUDE=true .claude/scripts/chat.sh > "$T/o" 2>&1); want "$?" 0 "chat.sh: 죽은 잠금은 치우고 시작: $(cat "$T/o")"; [[ ! -e "$P/.claude/state/chat.lock" ]] && say 1 "" || say 0 "chat.sh: 끝나면 잠금을 지움"
+has "$(cat "$P/.claude/state/.gitignore")" "chat.lock/" "chat.lock은 Git이 추적하지 않음"
+# 모델 크기: 기준보다 일찍 압축되면 원인과 고칠 곳을 알린다
+fresh; start2 startup s1 > /dev/null; mkdir -p "$P/.claude/state/logs"; echo '{"session_id":"s1","tokens":150000,"model":"시험-모델"}' > "$P/.claude/state/ctx/s1.json"
+echo "2026-12-11 10:00:00 | s1 | 150000 | 요약(auto, 대화형) | 변경 0개" >> "$P/.claude/state/logs/ctx-events.log"
+OUT="$(start2 compact s1)"; has "$OUT" "ctx.conf" "일찍 압축되면 ctx.conf를 낮추라고 알림"; has "$OUT" "시험-모델" "일찍 압축되면 지금 모델 이름을 알림"; has "$OUT" "100만 토큰" "일찍 압축되면 모델 크기 원인을 알림"
+has "$("$P/.claude/scripts/setup.sh" 2>&1)" "100만 토큰 모델" "setup.sh가 교대 기준의 모델 크기를 알림"
+
 # ---------- 이 프로젝트 설정 ----------
 if ! grep -q '\[채움\]' "$SRC/.claude/harness.json"; then
   fresh; cp "$SRC/.claude/harness.json" "$P/.claude/harness.json"

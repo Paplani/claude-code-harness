@@ -7,6 +7,11 @@
   3. 서브에이전트 쓰기 범위 (harness.json의 scope. 공통 허용: .claude/state/reports/, 저장소 밖)
   4. 작업을 지울 수 있는 Git 명령, DB 통째 삭제
   5. .env 내용 출력
+  6. 사용자 전용 승인 스크립트 실행(agy-bridge.sh, approve.sh): 세션이 스스로 승인하지 못하게
+
+묻는 것 (exit 0 + permissionDecision "ask": 사용자에게 확인 창이 뜬다):
+  대화형 세션이 하네스 파일(HARNESS)을 고치거나 지우려 할 때. 무인 실행에서는 위 1번대로 막는다.
+  하네스 자체를 고치는 중이면 사용자가 터미널에서 HARNESS_DEV=1로 claude를 띄워 끈다.
 
 Bash는 따옴표·heredoc·주석·줄 잇기를 해석해 명령 단위로 본다. 커밋 메시지나 grep 검색어 안의 글자는 검사하지 않는다.
 명령 치환 $(...)·`...` 안의 명령은 셸이 실행하므로 따로 본다(따옴표 "..."와 따옴표 없는 heredoc 안 포함). 폴더째 복사·옮기기(cp·mv)는 생길 파일마다 본다.
@@ -22,6 +27,8 @@ sys.path.insert(0, os.path.join(ROOT, ".claude", "scripts"))
 sys.dont_write_bytecode = True   # 프로젝트에 __pycache__를 만들지 않는다
 import harness_lib  # 쓰기 범위 판정(scope-check.sh와 같은 규칙)
 UNATTENDED = os.environ.get("HARNESS_UNATTENDED") == "1"
+DEV = os.environ.get("HARNESS_DEV") == "1"   # 하네스 자체를 고치는 중(사용자가 터미널에서 켠다): 하네스 파일 확인 창을 띄우지 않는다
+ASK = []                                       # 대화형에서 고치려는 하네스 파일. 막지 않고 끝에 사용자 확인 창을 띄운다(main)
 with open(os.path.join(ROOT, ".claude/harness.json"), encoding="utf-8") as _f: CONF = json.load(_f)
 for _k in ("protected", "app", "scope"):
     if _k not in CONF: raise KeyError(f"harness.json에 {_k}가 없습니다")
@@ -56,6 +63,14 @@ def is_env_secret(r):
 HARNESS = ("CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json",
            ".claude/harness.json", ".claude/docs/", ".claude/hooks/", ".claude/scripts/", ".claude/agents/", ".claude/prompts/",
            ".claude/handoff/_양식.md", ".claude/handoff/_성공기준.md")
+
+def ask_harness(r, inside=False):
+    """대화형에서 하네스 파일을 고치려 하면 확인 창 목록(ASK)에 넣는다. inside면 r을 지우거나 옮길 때 함께 사라지는 하네스 파일도 본다."""
+    if UNATTENDED or DEV or r is None: return
+    hs = [nfc(h) for h in HARNESS]
+    hit = any(r == h.rstrip("/") or (h.endswith("/") and r.startswith(h)) for h in hs)
+    if not hit and inside: hit = any(r == "" or h.startswith(r + "/") for h in hs)
+    if hit and (r or ".") not in ASK: ASK.append(r or ".")
 
 USERLOG, APPROVALS, GOALS, SUMMARY = (nfc(x) for x in
     (".claude/handoff/사용자지시.md", ".claude/handoff/승인기록.md", "성공기준.md", "설계_요약.md"))
@@ -139,6 +154,7 @@ def check_write(path, cwd, agent, how):
     if why: block(f"{why}: {r} ({how})")
     if not in_scope(agent, r, how):
         block(f"{agent}의 쓰기 범위 밖입니다: {r} ({how}). {harness_lib.scope_desc(agent, SCOPE)}")
+    ask_harness(r)
     if PROFILE != "lite":
         if r in DESIGN_DOCS:
             why = design_closed()
@@ -366,12 +382,12 @@ def check_segment(seg, cur_cwd, agent):
         nxt = args[0] if os.path.isabs(args[0]) else os.path.join(cur_cwd or ROOT, args[0])
         return os.path.normpath(os.path.expanduser(nxt))
 
-    # 외부 오케스트레이터(Antigravity) 전용 브리지 스크립트는 Claude 세션이 실행하지 못한다(자체 승인 방지)
-    if name == "agy-bridge.sh" or (
-        name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec")
-        and any(os.path.basename(x) == "agy-bridge.sh" for x in args)
-    ):
-        block("agy-bridge.sh는 외부 오케스트레이터(Antigravity) 전용입니다. Claude 세션은 실행할 수 없습니다")
+    # 승인을 적는 스크립트(Antigravity용 agy-bridge.sh, 사용자 터미널용 approve.sh)는 Claude 세션이 실행하지 못한다(자체 승인 방지)
+    SELF = ("agy-bridge.sh", "approve.sh")
+    hit = name if name in SELF else next((os.path.basename(x) for x in args if os.path.basename(x) in SELF), "") \
+        if name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec") else ""
+    if hit:
+        block(f"{hit}는 사용자와 외부 오케스트레이터(Antigravity) 전용입니다. Claude 세션은 실행할 수 없습니다(자체 승인 방지)")
 
     # DB 통째 삭제
     if re.search(r"drop\s+(database|schema)\b", low) or "flywayclean" in low.replace(" ", ""):
@@ -474,6 +490,7 @@ def check_segment(seg, cur_cwd, agent):
         for p in (targets[:-1] if name == "mv" else targets):
             inside = protected_inside(rel(p, cur_cwd))
             if inside: block(f"이 폴더를 지우거나 옮기면 보호 파일이 함께 사라집니다: {inside} ({name} {p})")
+            ask_harness(rel(p, cur_cwd), inside=True)
     return cur_cwd
 
 def main():
@@ -499,6 +516,10 @@ def main():
             block(".env 내용을 검색하지 않습니다(값이 로그에 남음)")
     elif tool == "Bash":
         check_bash(ti.get("command", ""), cwd, agent)
+    if ASK:   # 대화형에서 하네스 파일을 고치려 함: 막지 않고 사용자에게 묻는다(ASCII로 내보내 출력 인코딩에 걸리지 않게 한다)
+        why = ("하네스 파일을 고치려 합니다: " + ", ".join(ASK[:5]) + (" 등" if len(ASK) > 5 else "")
+               + ". 보호 규칙과 승인 절차가 바뀔 수 있으니 의도한 변경일 때만 허용하세요.")
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": why}}))
     sys.exit(0)
 
 main()

@@ -4,7 +4,9 @@
 #   멈추는 조건: status 첫 단어가 CONTINUE가 아님(GATE·DONE·BLOCKED·그 밖의 값) / 인계 검사(handoff-check.sh)에 걸림
 #                / 두 세션 연속 진척 없음(커밋·status 변화 없음, 정상 종료 기준)
 #                / 비정상 종료(rc≠0) 3회 연속 / 최대 세션 수
-#   다시 시작: 관문 확인 후 status 첫 줄을 CONTINUE로 바꾸고 다시 실행. 답·승인·반려는 대화 창에서 말한다(승인은 훅이 적은 것만 센다).
+#   다시 시작: 관문 확인 후 터미널에서 .claude/scripts/approve.sh --run "<관문>"(승인 기록 + CONTINUE + 다시 실행).
+#              대화 창에서 승인했다면 status 첫 줄을 CONTINUE로 바꾸고 다시 실행. 답·반려는 대화 창에서 말한다(승인은 훅과 approve.sh가 적은 것만 센다).
+#   status 파일이 없으면 시작하지 않는다(setup.sh가 GATE로 만든다).
 # 환경변수: RUN_MODEL(기본 opus) RUN_EFFORT(기본 high). 교대 기준은 .claude/hooks/ctx.conf에서만 바꾼다(환경변수보다 우선).
 # 잠금: .claude/state/run.lock — run.sh가 두 개 동시에 돌지 않게 한다(남아 있으면 그 pid가 살아 있는지 보고 지운다).
 set -uo pipefail
@@ -16,7 +18,6 @@ EFFORT="${RUN_EFFORT:-high}"
 STATE="$ROOT/.claude/state"; mkdir -p "$STATE/logs" "$STATE/reports"
 STATUS="$STATE/status"
 RLOG="$STATE/logs/runner.log"          # 실행기 기록 (Git 추적 안 함)
-[[ -f "$STATUS" ]] || echo CONTINUE > "$STATUS"
 
 log() { echo "$(date '+%F %T') | $*" | tee -a "$RLOG"; }
 word() { head -n 1 "$STATUS" 2>/dev/null | tr -d '`*' | awk '{print $1}'; }
@@ -38,6 +39,14 @@ command -v claude >/dev/null || { echo "claude 명령이 없습니다" >&2; exit
 command -v jq >/dev/null || preflight_fail "jq가 없습니다(교대·측정 훅이 꺼짐)"
 command -v python3 >/dev/null || preflight_fail "python3가 없습니다(보호 훅이 꺼짐)"
 "$ROOT/.claude/scripts/setup.sh" --check >/dev/null || preflight_fail "harness.json이 덜 채워졌습니다(.claude/scripts/setup.sh --check)"
+# 상태 파일은 setup.sh가 GATE로 만든다. 없으면 설치를 덜 한 것이므로 CONTINUE로 만들어 시작하지 않는다
+[[ -f "$STATUS" ]] || preflight_fail "상태 파일(.claude/state/status)이 없습니다. .claude/scripts/setup.sh를 먼저 실행하고 대화형 세션(.claude/scripts/chat.sh)에서 시작하세요"
+# 대화 창이 열려 있으면 알린다(막지는 않는다: 관문에서 승인한 창을 열어 둔 채 다시 돌리는 것이 보통이다)
+OWNF="$STATE/ctx/owner"; opid=""; oname=""
+if [[ -s "$OWNF" ]] && read -r _osid opid oname < "$OWNF" && [[ "$opid" =~ ^[0-9]+$ ]] && kill -0 "$opid" 2>/dev/null \
+   && [[ "$(ps -o comm= -p "$opid" 2>/dev/null | sed 's|.*/||; s|^-||')" == "$oname" ]]; then
+  log "경고: 대화형 Claude 세션(pid $opid)이 이 폴더에 열려 있습니다. run.sh가 도는 동안 그 창에서는 작업하지 말고, 끝난 뒤 그 창에서 /clear 하세요"
+fi
 [[ -f "$ROOT/.env" ]] || log "경고: .env 없음 — 앱 실행이 필요한 검수는 못 할 수 있음"
 [[ -n "$(git status --porcelain)" ]] && log "경고: 커밋 안 된 변경이 있는 상태로 시작"
 

@@ -20,7 +20,7 @@ snap = os.path.join(root, ".claude/state/ctx/scope-before.json")
 nfc = lambda s: unicodedata.normalize("NFC", s)
 CONF = json.load(open(os.path.join(root, ".claude/harness.json"), encoding="utf-8"))
 IGNORE = set(CONF.get("ignore", []))
-SKIP = (".claude/state/ctx/", ".claude/state/logs/", ".claude/state/run.lock/")
+SKIP = (".claude/state/ctx/", ".claude/state/logs/", ".claude/state/run.lock/", ".claude/state/chat.lock/")
 def skip(p):
     parts = p.split("/")
     return p.startswith(SKIP) or IGNORE & set(parts) or parts[-1] == ".DS_Store" \
