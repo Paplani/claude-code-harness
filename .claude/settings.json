@@ -6,17 +6,17 @@
       "Bash(git log:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(.claude/scripts/claude-review.sh:*)",
-      "Bash(.claude/scripts/handoff-check.sh:*)",
-      "Bash(.claude/scripts/swap-now.sh:*)",
-      "Bash(.claude/scripts/handoff-commit.sh:*)",
-      "Bash(.claude/scripts/scope-check.sh:*)",
-      "Bash(.claude/scripts/changed-files.sh:*)",
-      "Bash(.claude/scripts/resume-check.sh:*)",
-      "Bash(.claude/scripts/token-report.sh:*)",
-      "Bash(.claude/scripts/findings-check.sh:*)",
-      "Bash(.claude/scripts/gate-pack.sh:*)",
-      "Bash(.claude/scripts/harness-test.sh:*)"
+      "Bash(.claude/scripts/claude-review.py:*)",
+      "Bash(.claude/scripts/handoff-check.py:*)",
+      "Bash(.claude/scripts/swap-now.py:*)",
+      "Bash(.claude/scripts/handoff-commit.py:*)",
+      "Bash(.claude/scripts/scope-check.py:*)",
+      "Bash(.claude/scripts/changed-files.py:*)",
+      "Bash(.claude/scripts/resume-check.py:*)",
+      "Bash(.claude/scripts/token-report.py:*)",
+      "Bash(.claude/scripts/findings-check.py:*)",
+      "Bash(.claude/scripts/gate-pack.py:*)",
+      "Bash(.claude/scripts/harness-test.py:*)"
     ],
     "deny": [
       "Read(./.env)",
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect.sh || exit 2",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-hook.py || exit 2",
             "timeout": 20
           }
         ]
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect.sh --read",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-hook.py ] || exit 0; python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-hook.py --read",
             "timeout": 20
           }
         ]
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/context-guard.sh"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/context-guard.py"
           }
         ]
       },
@@ -63,7 +63,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/record-user.sh"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/record-user.py"
           }
         ]
       }
@@ -73,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/swap-on-stop.sh"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/swap-on-stop.py"
           }
         ]
       }
@@ -84,15 +84,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.py"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.sh 2"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.py 2"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.sh 3"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.py 3"
           }
         ]
       }
@@ -103,11 +103,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.sh a1"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.py a1"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.sh a2"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-conds.py a2"
           }
         ]
       }
@@ -117,7 +117,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-compact.sh"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-compact.py"
           }
         ]
       }
@@ -127,7 +127,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/record-user.sh"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/record-user.py"
           }
         ]
       }

@@ -1,10 +1,10 @@
-#!/usr/bin/env bash
-# 새 세션이 일하기 전에 인계와 실제를 비교한 표를 만든다(session-start.sh가 부른다). 다른 것이 있으면 exit 1.
-set -uo pipefail
-ROOT="${1:-$(cd "$(dirname "$0")/../.." && pwd -P)}"
-exec python3 -I - "$ROOT" <<'PYEOF'
+#!/usr/bin/env python3
+"""새 세션이 일하기 전에 인계와 실제를 비교한 표를 만든다(session-start.py가 부른다). 다른 것이 있으면 exit 1.
+"""
+import os, sys
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import json, os, re, subprocess, sys, unicodedata
-root = sys.argv[1]
+root = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ROOT
 sys.path.insert(0, os.path.join(root, ".claude/scripts"))
 sys.dont_write_bytecode = True   # 프로젝트에 __pycache__를 만들지 않는다
 import harness_lib
@@ -59,4 +59,3 @@ for r in out: print("| " + " | ".join(r) + " |")
 diff = [r for r in out if r[3] != "같음"]
 print(f"\n다른 것 {len(diff)}개." + (" 일하지 말고 이 표를 사용자에게 보여 준 뒤 지시를 기다리세요. (반영 안 한 말뿐이면 그 말부터 읽고 반영하세요.)" if diff else ""))
 sys.exit(1 if diff else 0)
-PYEOF

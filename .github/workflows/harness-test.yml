@@ -16,4 +16,4 @@ jobs:
           git config --global user.email ci@example.com
           git config --global init.defaultBranch main
       - name: 하네스 시험
-        run: .claude/scripts/harness-test.sh
+        run: python3 .claude/scripts/harness-test.py -v

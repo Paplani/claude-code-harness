@@ -1,10 +1,11 @@
-#!/usr/bin/env bash
-# 검토 결과의 지적이 지적 표에 빠짐없이 있는지 본다. 빠진 것이 있으면 exit 1.
-# 사용법: .claude/scripts/findings-check.sh <검토 결과 파일> <지적 표 파일>
-#   검토 결과: "### 지적 N" 제목과 마지막 "지적 합계: N" 줄.  지적 표: | 번호 | 문제 | 심각도 | 처리 | 이유 | 원문 위치 |
-set -uo pipefail
-[[ $# -eq 2 ]] || { echo "사용법: findings-check.sh <검토 결과 파일> <지적 표 파일>" >&2; exit 2; }
-exec python3 -I - "$@" <<'PYEOF'
+#!/usr/bin/env python3
+"""검토 결과의 지적이 지적 표에 빠짐없이 있는지 본다. 빠진 것이 있으면 exit 1.
+사용법: .claude/scripts/findings-check.py <검토 결과 파일> <지적 표 파일>
+  검토 결과: "### 지적 N" 제목과 마지막 "지적 합계: N" 줄.  지적 표: | 번호 | 문제 | 심각도 | 처리 | 이유 | 원문 위치 |
+"""
+import sys
+if len(sys.argv) != 3:
+    print("사용법: findings-check.py <검토 결과 파일> <지적 표 파일>", file=sys.stderr); sys.exit(2)
 import re, sys
 a = open(sys.argv[1], encoding="utf-8").read(); b = open(sys.argv[2], encoding="utf-8").read()
 want = [int(x) for x in re.findall(r"^#{2,4}\s*지적\s*(\d+)", a, re.M)]
@@ -23,4 +24,3 @@ for n in sorted(set(want)):
     if not c[5]: bad.append(f"지적 {n}의 원문 위치가 비었습니다")
 print("\n".join(bad) or f"지적 {len(set(want))}개가 모두 표에 있습니다")
 sys.exit(1 if bad else 0)
-PYEOF

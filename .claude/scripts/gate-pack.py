@@ -1,26 +1,30 @@
-#!/usr/bin/env bash
-# 관문 요약팩을 자동 생성한다. 메인 세션이 여러 보고서를 일일이 열어 취합하느라 컨텍스트를 쓰지 않게 한다.
-# 사용법: .claude/scripts/gate-pack.sh <관문이름> [토큰비율(기본 30)]
-# 출력:   .claude/state/reports/<관문이름>_요약팩.md (표준 출력에는 5줄 요약과 파일 경로)
-set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-GATE="${1:?관문 이름을 주세요 (예: 관문2, 설계확인)}"
-RATIO="${2:-30}"
-SAFE_GATE="$(printf '%s' "$GATE" | tr ' /' '__')"
-OUT="$ROOT/.claude/state/reports/${SAFE_GATE}_요약팩.md"
-mkdir -p "$ROOT/.claude/state/reports"
-
-exec python3 -I - "$ROOT" "$GATE" "$RATIO" "$OUT" <<'PYEOF'
+#!/usr/bin/env python3
+"""관문 요약팩을 자동 생성한다. 메인 세션이 여러 보고서를 일일이 열어 취합하느라 컨텍스트를 쓰지 않게 한다.
+사용법: .claude/scripts/gate-pack.py <관문이름> [토큰비율(기본 30)]
+출력:   .claude/state/reports/<관문이름>_요약팩.md (표준 출력에는 5줄 요약과 파일 경로)
+"""
+import os, sys
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+sys.dont_write_bytecode = True                      # 프로젝트에 __pycache__를 만들지 않는다
+sys.path.insert(0, os.path.join(ROOT, ".claude", "scripts"))
+import harness_lib
+if len(sys.argv) < 2 or not sys.argv[1]:
+    print(f"{sys.argv[0]}: 관문 이름을 주세요 (예: 관문2, 설계확인)", file=sys.stderr); sys.exit(1)
+GATE = sys.argv[1]
+RATIO = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else "30"
+SAFE_GATE = GATE.replace(" ", "_").replace("/", "_")
+OUT = ROOT + "/.claude/state/reports/" + SAFE_GATE + "_요약팩.md"
+os.makedirs(ROOT + "/.claude/state/reports", exist_ok=True)
 import glob, os, re, subprocess, sys, time, unicodedata
 
-root, gate, ratio, out_path = sys.argv[1:5]
+root, gate, ratio, out_path = ROOT, GATE, RATIO, OUT
 nfc = lambda s: unicodedata.normalize("NFC", s)
 reports_dir = os.path.join(root, ".claude/state/reports")
 reviews_dir = os.path.join(root, ".claude/reviews")
 
 # 1. 토큰 표
-tok = subprocess.run([os.path.join(root, ".claude/scripts/token-report.sh"), ratio], capture_output=True, text=True)
-tok_md = (tok.stdout or tok.stderr or "(token-report.sh 출력 없음)").strip()
+tok = harness_lib.run_py(root, ".claude/scripts/token-report.py", ratio)
+tok_md = (tok.stdout or tok.stderr or "(token-report.py 출력 없음)").strip()
 
 # 2. QA 보고서들의 ## 미실행 절 취합
 qa_files = sorted(glob.glob(os.path.join(reports_dir, "*_qa_*.md")), key=os.path.getmtime)
@@ -115,4 +119,3 @@ with open(out_path, "w", encoding="utf-8") as f:
 rel = os.path.relpath(out_path, root)
 print(f"관문 요약팩 생성: {rel}")
 print(f"- 사용자 결정 대기: {len(sec5)}줄 · 버린 심각/중요 지적: {len(dropped_hi)}건 · QA 미실행: {len(unrun)}건 · 최근 검토: {len(rev_files)}개")
-PYEOF

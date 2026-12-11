@@ -8,6 +8,8 @@
 
 ![Claude Code](https://img.shields.io/badge/Claude%20Code-%E2%89%A52.1.334-D97757)
 ![Context](https://img.shields.io/badge/context-1M%20tokens-8A2BE2)
+![Python](https://img.shields.io/badge/python-%E2%89%A53.9-3776AB?logo=python&logoColor=white)
+![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![OS](https://img.shields.io/badge/OS-macOS%20%7C%20Linux-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -44,15 +46,15 @@ flowchart LR
 |---|---|
 | Claude Code 2.1.334 이상 | 2.1.337과 2.1.345에서 확인했습니다 |
 | 컨텍스트 100만 토큰 모델 | 교대 기준(40만·48만)이 이 크기에 맞춰져 있습니다 |
-| `git`, `bash`, `python3`, `jq`, `perl` | 훅과 스크립트가 씁니다 |
+| `git`, `python3` 3.9 이상 | 훅과 스크립트는 모두 Python 표준 라이브러리만 씁니다 |
 | Git 저장소인 프로젝트 폴더 | 인계와 검토가 커밋을 기준으로 동작합니다 |
 | `codex` CLI, `agy` CLI | 선택 사항. 없으면 독립 검토를 Claude Opus가 합니다 |
 
 ```mermaid
 flowchart LR
     A["하네스 복사"] --> B["harness.json<br/>채우기"]
-    B --> C["setup.sh로<br/>점검 · 적용"]
-    C --> D["chat.sh로<br/>시작"]
+    B --> C["setup.py로<br/>점검 · 적용"]
+    C --> D["chat.py로<br/>시작"]
     D --> E(["요구사항을<br/>말하면 끝"])
 ```
 
@@ -76,8 +78,8 @@ cat "$H/.gitattributes" >> .gitattributes
 **3. 점검하고 시작하기**: `harness.json 확인: 정상`이 나오면 대화형 세션을 띄웁니다.
 
 ```bash
-.claude/scripts/setup.sh       # 빠지거나 틀린 항목을 목록으로 알려 줍니다
-.claude/scripts/chat.sh        # --model opus 같은 Claude Code 옵션을 붙일 수 있습니다
+.claude/scripts/setup.py       # 빠지거나 틀린 항목을 목록으로 알려 줍니다
+.claude/scripts/chat.py        # --model opus 같은 Claude Code 옵션을 붙일 수 있습니다
 ```
 
 이제 무엇을 만들지와 원본 자료가 어디 있는지를 말하면 됩니다.
@@ -90,7 +92,7 @@ data/ 폴더의 고객 요청서를 읽고 요구사항을 정리해 줘.
 세션은 `요구사항.md`를 쓰고, 정해지지 않은 업무 내용을 질문 목록으로 올린 뒤 관문 0에서 멈춥니다.
 
 > [!TIP]
-> `claude`를 직접 실행해도 훅은 동작합니다. 다만 자동 교대는 `chat.sh`로 시작했을 때만 됩니다.
+> `claude`를 직접 실행해도 훅은 동작합니다. 다만 자동 교대는 `chat.py`로 시작했을 때만 됩니다.
 
 ### harness.json 항목
 
@@ -217,7 +219,7 @@ flowchart LR
 - **인계 검사**: 없는 파일, 틀린 커밋, 원문에 없는 인용, 앞 인계에서 사라진 미완료 작업이 있으면 커밋하지 않고 고치게 합니다.
 - **비교표**: 새 세션은 인계 내용과 실제 상태(커밋, 파일)를 비교한 표를 먼저 보여 줍니다.
 - **직접 교대**: 원할 때 교대하려면 "교대해 줘"라고 말합니다. 미루려면 `rm .claude/state/ctx/swap-requested`를 실행합니다.
-- **교대 한도**: `chat.sh`는 교대가 10번을 넘으면 멈춥니다. 다시 실행하면 이어집니다.
+- **교대 한도**: `chat.py`는 교대가 10번을 넘으면 멈춥니다. 다시 실행하면 이어집니다.
 
 ---
 
@@ -225,22 +227,22 @@ flowchart LR
 
 ### 무인 실행
 
-지켜보지 않고 돌리려면 `run.sh`를 씁니다. 상태가 `CONTINUE`일 때만 일하고, 관문이나 막힘에서 스스로 멈춥니다.
+지켜보지 않고 돌리려면 `run.py`를 씁니다. 상태가 `CONTINUE`일 때만 일하고, 관문이나 막힘에서 스스로 멈춥니다.
 
 ```bash
-.claude/scripts/run.sh          # 최대 12세션. 숫자를 붙이면 바꿀 수 있음
+.claude/scripts/run.py          # 최대 12세션. 숫자를 붙이면 바꿀 수 있음
 ```
 
 설치 직후에는 상태가 `GATE`이므로 대화형 세션에서 먼저 시작합니다. 관문에서 멈추면 결과를 확인한 뒤, 터미널에서 승인과 재실행을 한 번에 합니다.
 
 ```bash
-.claude/scripts/approve.sh --run "관문 1"
+.claude/scripts/approve.py --run "관문 1"
 ```
 
-승인을 기록하고 상태를 `CONTINUE`로 바꾼 뒤 `run.sh`를 다시 실행합니다. `--run`을 빼면 승인만 기록합니다. 함께 전할 지시가 있으면 `approve.sh --run "관문 1" "로고는 그대로"`처럼 뒤에 붙입니다.
+승인을 기록하고 상태를 `CONTINUE`로 바꾼 뒤 `run.py`를 다시 실행합니다. `--run`을 빼면 승인만 기록합니다. 함께 전할 지시가 있으면 `approve.py --run "관문 1" "로고는 그대로"`처럼 뒤에 붙입니다.
 
 > [!NOTE]
-> `approve.sh`는 사용자 전용입니다. Claude 세션이 실행하려 하면 훅이 막습니다.
+> `approve.py`는 사용자 전용입니다. Claude 세션이 실행하려 하면 훅이 막습니다.
 
 ### 독립 검토
 
@@ -269,7 +271,7 @@ python3 .claude/dashboard/server.py --demo   # 가짜 데이터로 미리 보기
 
 ### Antigravity와 함께 쓰기
 
-설계와 승인은 Antigravity 창에서 하고 구현은 뒤에서 `run.sh`로 돌리는 방식입니다. [.claude/docs/agy-orchestrator.md](.claude/docs/agy-orchestrator.md)를 참고하세요.
+설계와 승인은 Antigravity 창에서 하고 구현은 뒤에서 `run.py`로 돌리는 방식입니다. [.claude/docs/agy-orchestrator.md](.claude/docs/agy-orchestrator.md)를 참고하세요.
 
 ---
 
@@ -297,7 +299,7 @@ flowchart LR
 | 설계 확인 승인 전의 앱 코드 쓰기 | **막음** (`lite` 프로필에서는 생략) |
 | 서브에이전트의 범위 밖 쓰기, `git commit`·`push` 등 | **막음** |
 | `git stash`·`reset --hard`·`clean`·`restore`, 강제 push, DB 통째 삭제 | **막음** |
-| 세션이 `approve.sh`·`agy-bridge.sh`를 실행 | **막음** (자체 승인 방지) |
+| 세션이 `approve.py`·`agy-bridge.py`를 실행 | **막음** (자체 승인 방지) |
 | 하네스 파일(`CLAUDE.md`, `.claude/`의 설정·훅·스크립트) 수정 | 대화형은 **확인 창**, 무인 실행은 **막음** |
 | 같은 폴더의 두 번째 Claude 세션 | 시작할 때 **알림**, 기준 파일을 덮어쓰지 않음 |
 
@@ -338,19 +340,20 @@ flowchart LR
     ├── harness.json              # 프로젝트 설정 (사용자가 채움)
     ├── settings.json             # 훅 연결과 권한
     ├── hooks/
-    │   ├── protect.sh · .py      # 쓰기·명령 검사 (원본·.env·승인 전 쓰기·위험한 명령)
-    │   ├── record-user.sh        # 사용자 발언과 관문 승인 기록
-    │   ├── context-guard.sh      # 컨텍스트 측정, 교대 알림
-    │   ├── session-start.sh      # 인계·비교표·조건 주입, 두 번째 세션 알림
-    │   ├── swap-on-stop.sh       # 교대 준비가 끝난 세션을 닫음
+    │   ├── protect-hook.py       # 보호 훅 진입점 (고장 나면 쓰기를 막음)
+    │   ├── protect.py            # 쓰기·명령 검사 (원본·.env·승인 전 쓰기·위험한 명령)
+    │   ├── record-user.py        # 사용자 발언과 관문 승인 기록
+    │   ├── context-guard.py      # 컨텍스트 측정, 교대 알림
+    │   ├── session-start.py      # 인계·비교표·조건 주입, 두 번째 세션 알림
+    │   ├── swap-on-stop.py       # 교대 준비가 끝난 세션을 닫음
     │   └── ctx.conf              # 교대 기준 토큰 수
     ├── scripts/
-    │   ├── setup.sh              # 설정 점검·적용
-    │   ├── chat.sh · run.sh      # 대화형 자동 교대 · 무인 실행
-    │   ├── approve.sh            # 터미널에서 관문 승인 (사용자 전용)
-    │   ├── handoff-commit.sh     # 인계 채우기 → 검사 → 커밋
-    │   ├── claude-review.sh      # 독립 검토
-    │   └── harness-test.sh       # 하네스 시험
+    │   ├── setup.py              # 설정 점검·적용
+    │   ├── chat.py · run.py      # 대화형 자동 교대 · 무인 실행
+    │   ├── approve.py            # 터미널에서 관문 승인 (사용자 전용)
+    │   ├── handoff-commit.py     # 인계 채우기 → 검사 → 커밋
+    │   ├── claude-review.py      # 독립 검토
+    │   └── harness-test.py       # 하네스 시험
     ├── agents/                   # backend-dev · frontend-dev · qa · research-doc · triage
     ├── prompts/lead.md           # 무인 실행 지시문
     ├── docs/                     # 필요할 때만 읽는 세부 규칙
@@ -376,17 +379,17 @@ flowchart LR
 
 | 증상 | 원인과 해결 |
 |---|---|
-| `차단(protect): 보호 훅이 고장 나서 막습니다` | 훅이 실행되지 못했습니다. `.claude/scripts/setup.sh --check`로 `harness.json`을 확인하고 `python3`·`perl`이 설치돼 있는지 봅니다 |
+| `차단(protect): 보호 훅이 고장 나서 막습니다` | 훅이 실행되지 못했습니다. `.claude/scripts/setup.py --check`로 `harness.json`을 확인하고 `python3`가 설치돼 있는지 봅니다 |
 | `아직 설계 확인 승인 전입니다` | 앱 코드는 `설계 확인 승인` 뒤에 쓸 수 있습니다. `설계_요약.md`를 보고 승인합니다 |
 | `승인한 뒤에 설계_요약.md가 바뀌었습니다` | 바뀐 부분을 확인하고 `설계 확인 승인`을 다시 입력합니다 |
 | `승인으로 기록하지 않았습니다` | 첫 줄에 승인 문구만 씁니다. 관문 이름이 표의 문구와 같은지 확인합니다 |
 | `이 폴더에 다른 Claude 세션이 열려 있습니다` | 같은 폴더에 Claude 창이 둘입니다. 하나를 닫고, 남은 창에서 `/clear`를 입력합니다 |
-| 하네스 파일을 고칠 때마다 확인 창이 뜸 | 의도한 동작입니다. 하네스 자체를 고치는 중이면 `HARNESS_DEV=1 .claude/scripts/chat.sh`로 시작합니다 |
-| 교대가 일어나지 않음 | `chat.sh`로 시작했는지 확인합니다. `claude`를 직접 실행했다면 교대 안내가 나올 때 `/clear`를 입력합니다 |
+| 하네스 파일을 고칠 때마다 확인 창이 뜸 | 의도한 동작입니다. 하네스 자체를 고치는 중이면 `HARNESS_DEV=1 .claude/scripts/chat.py`로 시작합니다 |
+| 교대가 일어나지 않음 | `chat.py`로 시작했는지 확인합니다. `claude`를 직접 실행했다면 교대 안내가 나올 때 `/clear`를 입력합니다 |
 | `교대 기준보다 작은 … 토큰에서 자동 압축됐습니다` | 모델의 컨텍스트가 100만 토큰보다 작습니다. `.claude/hooks/ctx.conf`의 숫자를 낮춥니다 |
 | `컨텍스트 크기를 세 번 연달아 재지 못했습니다` | `/context`로 직접 확인하고, 크면 "교대해 줘"라고 말합니다 |
-| `run.sh`가 바로 끝남 | 상태가 `CONTINUE`가 아닙니다. `.claude/state/status`의 둘째 줄을 확인합니다. 상태 파일이 없다고 나오면 `setup.sh`를 먼저 실행합니다 |
-| `이미 run.sh가 실행 중입니다`, `이미 chat.sh가 실행 중입니다` | 다른 터미널에서 돌고 있습니다. 하나만 실행합니다 |
+| `run.py`가 바로 끝남 | 상태가 `CONTINUE`가 아닙니다. `.claude/state/status`의 둘째 줄을 확인합니다. 상태 파일이 없다고 나오면 `setup.py`를 먼저 실행합니다 |
+| `이미 run.py가 실행 중입니다`, `이미 chat.py가 실행 중입니다` | 다른 터미널에서 돌고 있습니다. 하나만 실행합니다 |
 
 ---
 
@@ -406,7 +409,7 @@ flowchart LR
 
 ## 하네스 유지보수
 
-- **시험**: 훅이나 스크립트를 고친 뒤에는 `.claude/scripts/harness-test.sh`를 돌립니다. 프로젝트 대신 임시 복사본에서 검사하며, macOS에서는 15~20분, 리눅스에서는 2~3분쯤 걸립니다. GitHub Actions에서도 실행합니다.
+- **시험**: 훅이나 스크립트를 고친 뒤에는 `.claude/scripts/harness-test.py`를 돌립니다. 프로젝트 대신 임시 복사본에서 900여 가지를 검사하며, macOS에서는 15분쯤 걸립니다. `--only "인계"`처럼 제목 일부를 주면 그 부분만 보고, `-v`를 붙이면 부분별 개수와 시간을 보여 줍니다. GitHub Actions에서도 실행합니다.
 - **하네스 파일 편집**: 세션이 하네스 파일을 고치려 하면 확인 창이 뜹니다. 하네스 자체를 고치는 중이면 `HARNESS_DEV=1`로 시작해 끕니다.
 - **변경 이력**: 버전별 변경 내용은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.
 - **만든 방법**: Claude Code와 함께 설계하고 작성했으며, 고칠 때마다 Codex와 Gemini의 독립 검증을 받았습니다.
