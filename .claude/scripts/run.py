@@ -194,6 +194,10 @@ def body():
 def main():
     harness_lib.utf8_stdio()
     os.chdir(ROOT)
+    if harness_lib.team(ROOT):                       # 팀 방식: 쓸 수 없는 상태(base 브랜치, 끝낸 작업 …)면 돌리지 않는다
+        okay, why, _ = harness_lib.writable_state(ROOT)
+        if not okay:
+            print(f"시작 안 함: {why}", file=sys.stderr); return 2
     os.makedirs(os.path.join(STATE, "logs"), exist_ok=True); os.makedirs(os.path.join(STATE, "reports"), exist_ok=True)
     # ---- 잠금 ----
     try:

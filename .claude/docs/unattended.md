@@ -8,7 +8,7 @@
 - `.claude/state/status` 첫 줄: `CONTINUE` | `GATE`(관문, 승인 대기) | `DONE` | `BLOCKED`(둘째 줄에 이유).
 - 멈추는 조건: 첫 단어가 `CONTINUE`가 아님 / 인계 검사 실패 / 2세션 연속 진척 없음 / 비정상 종료 3회 연속(5분 대기 재시도) / 최대 세션 수 도달. 사전 점검(`setup.py --check`) 실패 시 status를 바꾸지 않고 시작만 거절한다.
 - 잠금(`.claude/state/run.lock`)으로 동시 실행을 막는다. 상태 파일이 없으면 시작하지 않는다(`setup.py`가 `GATE`로 만든다). 대화 창이 열려 있으면 시작할 때 알린다.
-- 무인 실행 중(`HARNESS_UNATTENDED=1`)에는 하네스 파일(`CLAUDE.md`, `.claude/harness.json`, `.claude/settings.json`, `docs/`, `hooks/`, `scripts/`, `agents/`, `prompts/`, `_양식.md`, `_성공기준.md`) 쓰기가 금지된다.
+- 무인 실행 중(`HARNESS_UNATTENDED=1`)에는 하네스 파일(`CLAUDE.md`, `.claude/harness.json`, `.claude/settings.json`, `docs/`, `hooks/`, `scripts/`, `agents/`, `prompts/`, `dashboard/`, `_양식.md`, `_성공기준.md`, `.claude/state/.gitignore`) 쓰기가 금지된다.
 - 기술 세부는 기본값을 고르고 `decisions.md`에 기록한다. **업무 해석**은 기본값으로 정하지 않고 질문으로 올리며, 할 수 있는 다른 작업이 없으면 `BLOCKED`로 멈춘다.
 - **2회 연속 수정 실패 시 에스컬레이션:** 같은 단계 수정이 2회 연속 실패하면(0단계 포함) 임의로 보류하지 않고 원인·시도한 방법·관련 파일 위치를 적어 `BLOCKED`로 멈춘다(상위 오케스트레이터나 사용자가 판단).
 - 멈추는 관문 5곳: 관문 ⓪ · 설계 확인 · 관문 ① · 관문 ② · 관문 ③. 사용자가 터미널에서 `.claude/scripts/approve.py --run "<관문>" ["추가 지시"]`를 실행하면 승인 기록, `CONTINUE`, 재실행을 한 번에 한다(Claude 세션은 실행하지 못한다). 대화 창에서 승인했다면 `status` 첫 줄을 `CONTINUE`로 바꾸고 다시 실행한다.

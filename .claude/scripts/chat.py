@@ -124,6 +124,10 @@ def main():
     harness_lib.utf8_stdio()
     args = sys.argv[1:]
     os.chdir(ROOT)
+    if harness_lib.team(ROOT):                       # 팀 방식: 쓸 수 없는 상태(base 브랜치, 끝낸 작업 …)면 돌리지 않는다
+        okay, why, _ = harness_lib.writable_state(ROOT)
+        if not okay:
+            print(f"시작 안 함: {why}", file=sys.stderr); return 2
     os.makedirs(CTX, exist_ok=True); os.makedirs(os.path.dirname(LOG), exist_ok=True)
     os.environ["HARNESS_CHAT"] = "1"                    # context-guard.py·swap-on-stop.py가 chat.py 아래인지 아는 표시
     os.environ["HARNESS_CHAT_PID"] = str(os.getpid())   # swap-on-stop.py가 끝낼 claude = 이 프로세스의 자식

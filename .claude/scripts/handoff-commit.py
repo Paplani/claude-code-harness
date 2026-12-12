@@ -41,6 +41,12 @@ def check(*a):
     return r.returncode, r.stdout.rstrip("\n")
 
 
+if harness_lib.team(ROOT):   # 팀 방식: 병합 중이거나 쓸 수 없는 상태(base 브랜치, 끝낸 작업 …)면 커밋하지 않는다
+    if harness_lib.merging(ROOT):
+        err("병합 중입니다. 충돌을 풀고 커밋한 뒤 다시 하세요"); sys.exit(1)
+    _ok, _why, _ = harness_lib.writable_state(ROOT)
+    if not _ok:
+        err(_why); sys.exit(1)
 try: os.remove(ROOT + "/.claude/state/ctx/handoff-ok")   # 어떤 이유로 끝나든 지난 성공 표시는 지운다. 이번 실행이 끝까지 통과해야만 다시 적는다
 except OSError: pass
 ARGS = sys.argv[1:]

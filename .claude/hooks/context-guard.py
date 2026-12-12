@@ -85,6 +85,7 @@ def main():
     tp, tool = jstr(d.get("transcript_path")).rstrip("\n"), jstr(d.get("tool_name")).rstrip("\n")
     cmd = jstr(ti.get("command")).rstrip("\n")
     if not re.fullmatch(ID, sid): sys.exit(0)
+    if harness_lib.team(ROOT) and not harness_lib.writable_state(ROOT, sid)[0]: sys.exit(0)   # 팀 방식: 쓸 수 없는 상태면 아무것도 적지 않는다(놓인 개인 상태가 다른 작업 것일 수 있다)
     os.makedirs(STATE, exist_ok=True); os.makedirs(LOGS, exist_ok=True)
 
     def missed():   # 메인의 토큰을 못 쟀다. 연달아 세 번째에 한 번만 사용자에게 알린다.

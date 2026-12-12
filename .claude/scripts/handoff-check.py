@@ -197,7 +197,7 @@ start = (read(".claude/state/ctx/start-commit") or "").strip()
 revs = []
 if head:
     if re.fullmatch(r"[0-9a-f]{40}", start) and git("merge-base", "--is-ancestor", start, head).returncode == 0:
-        revs = [start] + git("rev-list", "--max-count=30", f"{start}..{head}", "--", ".claude/handoff/인계.md", DEC).stdout.split()
+        revs = [start] + git("rev-list", "--first-parent", "--max-count=30", f"{start}..{head}", "--", ".claude/handoff/인계.md", DEC).stdout.split()
     else: revs = [head]
 dec = read(DEC) or ""
 flat = lambda s: re.sub(r"\s+", " ", s).strip()

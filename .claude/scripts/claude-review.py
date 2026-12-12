@@ -433,7 +433,9 @@ def run_job(J):
             if ok:
                 out = os.path.join(E["ROOT"], ".claude/reviews", f"{E['NAME']}_{E['LENS']}_{M}_{E['ID']}.md")
                 with open(out, "wb") as f:
-                    f.write(f"<!-- 대상: {E['TARGET']} · 관점: {E['LENS']} · 엔진: {e} · 모델: {M} · 시각: {E['ID'].rsplit('_', 1)[0]} -->\n\n".encode("utf-8"))
+                    f.write(f"<!-- 대상: {E['TARGET']} · 관점: {E['LENS']} · 엔진: {e} · 모델: {M} · 시각: {E['ID'].rsplit('_', 1)[0]} -->\n".encode("utf-8"))
+                    if E.get("HEAD"): f.write(f"<!-- 검토 커밋: {E['HEAD']} -->\n".encode("utf-8"))   # 검토한 복사본의 커밋(팀 방식의 PR 검사가 "검토 뒤에 바뀌었나"를 본다)
+                    f.write(b"\n")
                     f.write(read_bytes(E["TMP"] + ".md"))
                 log_usage(E, e, "ok", "", t0)
                 if notes:
@@ -512,6 +514,9 @@ def make_copy(work, copy, targets):
             shutil.copytree(keep, copy, symlinks=True, dirs_exist_ok=True)
         else:
             shutil.rmtree(full, ignore_errors=True)
+    for d in (".claude/tasks", ".claude/local"):                     # 팀 방식: 다른 작업의 기록과 개인 상태는 검토자에게 주지 않는다
+        if not any(t == d or t.startswith(d + "/") for t in targets):
+            shutil.rmtree(os.path.join(copy, d), ignore_errors=True)
     for dp, _ds, fs in os.walk(copy):
         for n in fs:
             p = os.path.join(dp, n)
@@ -544,7 +549,8 @@ CHECKS = {
 6. 비밀번호·접속 정보 노출 (코드, 설정, 문서, 커밋 대상)""",
     "재확인": """재확인/고친지적.md의 지적을 하나씩, 재확인/바뀐것.diff와 지금 코드를 열어 확인하라.
 1. 지적마다 '고쳐짐' / '안 고쳐짐' / '알 수 없음' 중 하나로 판정하고 근거(파일:줄)를 적어라.
-2. 바뀐 줄 때문에 새로 생긴 문제만 '새 문제'로 적어라. 바뀌지 않은 곳은 검토하지 마라.""",
+2. 바뀐 줄 때문에 새로 생긴 문제만 '새 문제'로 적어라. 바뀌지 않은 곳은 검토하지 마라.
+3. "지적 합계" 줄 바로 앞에 판정을 센 요약을 꼭 이 모양의 한 줄로 적어라(N은 숫자): 재확인 요약: 고쳐짐 N · 안 고쳐짐 N · 알 수 없음 N · 새 문제 N""",
     "인계": """너는 이 프로젝트를 처음 맡은 새 세션이다. 대상 인계 파일과, 그 파일이 직접 가리키는 문서만 읽고 아래에 답하라.
 1. 지금 프로젝트는 어느 단계이고 무엇이 끝났나?
 2. 다음에 할 첫 행동은 정확히 무엇인가? (파일·명령 수준으로)
@@ -692,6 +698,7 @@ def new_review(args):
     handed = False
     try:
         make_copy(work, copy, targets)
+        head_at = git("rev-parse", "-q", "--verify", "HEAD", stdout=subprocess.PIPE).stdout.decode("utf-8", "replace").strip()   # 복사본을 만든 때의 커밋
         if lens == "재확인":
             os.makedirs(os.path.join(copy, "재확인"), exist_ok=True)
             shutil.copyfile(fixed, os.path.join(copy, "재확인/고친지적.md"))
@@ -714,7 +721,7 @@ def new_review(args):
         with open(os.path.join(J, "lens"), "w", encoding="utf-8") as f: f.write(lens + "\n")
         E = {"ROOT": ROOT, "HC": HC, "USAGE_LOG": USAGE_LOG, "TO": TO, "LENS": lens, "TARGET": target, "TARGETS": targets,
              "EXTRA": extra, "CHECK": check, "ALLOW": allow, "BASH_ALLOWED": bash_allowed, "CHAIN": chain,
-             "WORK": work, "COPY": copy, "NAME": short_name(targets), "ID": job_id}
+             "WORK": work, "COPY": copy, "NAME": short_name(targets), "ID": job_id, "HEAD": head_at}
         with open(os.path.join(J, "env.json"), "w", encoding="utf-8") as f: json.dump(E, f, ensure_ascii=False, indent=1)
         try:
             with open(os.path.join(J, "log"), "wb") as lf:

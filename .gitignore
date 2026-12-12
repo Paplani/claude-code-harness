@@ -9,4 +9,6 @@
 .claude/handoff/*.prev.md
 # 사용자의 말 기록 (제출물과 커밋에 넣지 않음)
 .claude/handoff/사용자지시.md
+# 팀 방식: 쉬는 작업의 개인 상태 (task.py가 브랜치를 옮길 때 치워 두는 곳)
+.claude/local/
 __pycache__/
