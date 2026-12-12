@@ -101,8 +101,10 @@ def canon(s):
     return {x.replace(" ", ""): x for x in ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준")}.get(k, unicodedata.normalize("NFC", s).strip())
 
 
-def approval(text, sid):
-    """채팅의 첫 줄이 승인이나 요구 변경이면 승인기록.md에 적는다."""
+def approval(text, sid, team=None, tinfo=None):
+    """채팅의 첫 줄이 승인이나 요구 변경이면 승인기록.md에 적는다.
+    팀 방식(team): 작업 브랜치에서는 허용 목록의 승인만 받는다(기능 = 관문 ①·②, 공통 = 없음). 요구사항·설계 승인은 공통 작업 PR의 승인으로 한다.
+    요구 변경도 승인을 취소하지 않는다(설계 변경은 공통 작업 브랜치에서 올린다). 적는 줄의 여섯째 칸에 승인자 이름을 더한다."""
     first = unicodedata.normalize("NFC", text.lstrip().split("\n", 1)[0]).strip()
     TAIL = r"승인(?:\s*(?:할게요?|합니다|해요?|함|이요|이야|했어|한다))?\s*(?:[.!,~]|$)"
     KNOWN = ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준", "제출 전", "문제 확정")
@@ -118,6 +120,16 @@ def approval(text, sid):
                    else "승인으로 기록하지 않았습니다: 관문 이름을 알아보지 못했습니다. 승인이면 첫 줄에 '관문 ③ 승인'이나 '설계 확인 승인'처럼 다시 쳐 주세요.")
             print(json.dumps({"systemMessage": msg, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "(훅 알림) " + msg + " 세션은 사용자에게 이 말을 전하고, 승인으로 보고 진행하지 마세요."}}, ensure_ascii=False))
         return
+    who = ""
+    if team:
+        allowed = harness_lib.TEAM_APPROVE.get((tinfo or {}).get("kind"), ())
+        if kind == "취소" or name not in allowed:
+            if kind == "취소": msg = "팀 방식에서는 이 말로 승인을 취소하지 않습니다. 설계 변경은 공통 작업 브랜치(common/…)에서 PR로 올리세요. 바뀌는 곳은 decisions.md에 남겨 두세요."
+            else: msg = (f"'{name} 승인'은 기록하지 않았습니다. 팀 방식에서 요구사항·설계 승인은 공통 작업 PR을 관리인이 승인하는 것으로 합니다"
+                         + ("(이 기능 브랜치에서 받는 승인: 관문 ①, 관문 ②)." if allowed else "(공통 작업 브랜치에서는 승인 말을 받지 않습니다)."))
+            print(json.dumps({"systemMessage": msg, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "(훅 알림) " + msg + " 세션은 사용자에게 이 말을 전하세요."}}, ensure_ascii=False))
+            return
+        who = " | " + harness_lib.user_name(ROOT)
     try:
         with open(os.path.join(ROOT, "설계_요약.md"), "rb") as f: h = hashlib.sha256(f.read()).hexdigest()[:16]
     except FileNotFoundError: h = "없음"
@@ -127,7 +139,7 @@ def approval(text, sid):
     new = not os.path.exists(p)
     with open(p, "a", encoding="utf-8") as f:
         if new: f.write("# 승인 기록\n\n훅이 사용자의 승인을 적는 파일입니다. 세션은 고치지 못합니다. (시각 | 이름 | 승인·취소 | 설계_요약.md 지문 | 세션)\n\n")
-        f.write(f"- {harness_lib.now()} | {name} | {kind} | {h} | {sid}\n")
+        f.write(f"- {harness_lib.now()} | {name} | {kind} | {h} | {sid}{who}\n")
     # 관문 승인 뒤 교대 확인을 세션이 잊지 않게 알린다(2차 실습: 18:04 설계 확인 승인 뒤 swap-now를 부르지 않음). 끝 관문(관문 ③·제출 전)은 다음 단계가 없다
     if kind == "승인" and name not in ("관문 ③", "제출 전"):
         msg = (f"{name} 승인을 승인기록.md에 적었습니다. 이 승인으로 다음 단계를 시작한다면, 시작하기 전에 "
@@ -162,6 +174,16 @@ def main():
     else:
         sys.exit(0)
 
+    # 팀 방식: 쓸 수 없는 상태(base 브랜치, 끝낸 작업, 개인 상태가 다른 작업 것 …)에서는 아무것도 적지 않는다. 지금 놓인 기록이 다른 작업 것일 수 있다
+    team, tinfo = harness_lib.team(ROOT), {}
+    if team:
+        okay, why, tinfo = harness_lib.writable_state(ROOT, sid if sid != "?" else None, team)
+        if not okay:
+            if ev == "UserPromptSubmit":
+                msg = f"팀 방식: 지금은 작업할 수 없는 상태라 사용자의 말을 기록하지 않았습니다. {why}"
+                print(json.dumps({"systemMessage": msg, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "(훅 알림) " + msg + " 세션은 파일을 고치지 말고 사용자에게 이 말을 전하세요."}}, ensure_ascii=False))
+            sys.exit(0)
+
     for x in (os.path.join(ROOT, ".claude/handoff"), C):
         try: os.makedirs(x, exist_ok=True)
         except OSError: pass
@@ -192,7 +214,7 @@ def main():
     except OSError:
         pass
     if kind != "채팅": sys.exit(0)
-    try: approval(text, sid[:8])
+    try: approval(text, sid[:8], team, tinfo)
     except Exception: traceback.print_exc()       # 원본처럼 오류는 stderr에만 남기고 대화는 막지 않는다
     sys.exit(0)
 

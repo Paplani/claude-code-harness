@@ -36,6 +36,17 @@ def canon(s):
     return {x.replace(" ", ""): x for x in ("관문 ⓪", "설계 확인", "관문 ①", "관문 ②", "관문 ③", "성공 기준")}.get(k, nfc(s).strip())
 
 
+sys.dont_write_bytecode = True                      # 프로젝트에 __pycache__를 만들지 않는다
+sys.path.insert(0, os.path.join(root, ".claude", "scripts"))
+import harness_lib
+# 팀 방식: 쓸 수 없는 상태에서는 기록하지 않는다. 작업 브랜치에서는 허용 목록의 승인만 받고(기능 = 관문 ①·②, 공통 = 없음), 취소는 받지 않는다
+TEAM, TINFO = harness_lib.team(root), {}
+if TEAM and cmd in ("say", "approve", "cancel"):
+    _ok, _why, TINFO = harness_lib.writable_state(root, None, TEAM)
+    if not _ok:
+        print(f"팀 방식: 지금은 기록할 수 없는 상태입니다. {_why}", file=sys.stderr); sys.exit(2)
+
+
 def summary_sha():
     try:
         with open(os.path.join(root, "설계_요약.md"), "rb") as f:
@@ -88,7 +99,7 @@ def append_approval(name, kind):
     with open(A, "a", encoding="utf-8") as f:
         if new:
             f.write("# 승인 기록\n\n훅이 사용자의 승인을 적는 파일입니다. 세션은 고치지 못합니다. (시각 | 이름 | 승인·취소 | 설계_요약.md 지문 | 세션)\n\n")
-        f.write(f"- {time.strftime('%F %T')} | {name} | {kind} | {h} | {SRC}\n")
+        f.write(f"- {time.strftime('%F %T')} | {name} | {kind} | {h} | {SRC}" + (f" | {harness_lib.user_name(root)}" if TEAM else "") + "\n")
     return h
 
 
@@ -122,6 +133,9 @@ if cmd == "approve":
     if name not in KNOWN:
         print(f"알 수 없는 관문 이름입니다: {rest[0]} (가능: {', '.join(KNOWN)})", file=sys.stderr)
         sys.exit(2)
+    if TEAM and name not in harness_lib.TEAM_APPROVE.get(TINFO.get("kind"), ()):
+        print(f"팀 방식에서 이 브랜치는 '{name}' 승인을 받지 않습니다(기능 브랜치: 관문 ①·②만, 공통 브랜치: 없음). 요구사항·설계 승인은 공통 작업 PR을 관리인이 승인하는 것으로 합니다", file=sys.stderr)
+        sys.exit(2)
     if name == "설계 확인" and summary_sha() == "없음":
         print("설계_요약.md가 없어 설계 확인을 승인할 수 없습니다", file=sys.stderr)
         sys.exit(2)
@@ -137,6 +151,8 @@ if cmd == "approve":
     sys.exit(0)
 
 if cmd == "cancel":
+    if TEAM:
+        print("팀 방식에서는 승인을 취소하지 않습니다. 설계 변경은 공통 작업 브랜치(common/…)에서 PR로 올리세요", file=sys.stderr); sys.exit(2)
     reason = args[0].strip() if args else ""
     msg = "요구가 바뀌었어" + (f": {reason}" if reason else "")
     a, b = append_user(msg)

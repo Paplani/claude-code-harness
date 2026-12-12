@@ -90,7 +90,7 @@ for n, (a, b) in idx.items():
     q.kind = q.own or (a if a != "모름" else None); q.topic = b if b != "모름" else None
 # 색인에서 한 번이라도 조건·실패로 커밋한 줄은, 색인을 바꿔도 거두기 전까지 조건·실패로 본다
 ever = {}
-for x in git("log", "--reverse", "-p", "--format=", "--", IDX).splitlines():
+for x in git("log", "--first-parent", "--reverse", "-p", "--format=", "--", IDX).splitlines():
     m = re.match(r"^\+L?(\d+)\t(조건|실패)\t(.+)$", nfc(x))
     if m: ever[int(m.group(1))] = (m.group(2), m.group(3).strip())
 for n, (a, b) in ever.items():
@@ -487,7 +487,8 @@ if mode == "check":
         s_ = f"인계가 {hs}자입니다({big}). 정한 것과 끝난 일은 decisions.md로, 문서에 있는 것은 위치만 적으세요"
         if hs > HANDMAX: bad.append(s_ + f". {HANDMAX}자를 넘으면 교대하지 않습니다")
         else: note.append(s_ + f". {HAND}자 아래가 알맞습니다")
-    parts = {"비교표와 상태": size(must_one(base)), "인계": hs, "반영 안 한 말": size(t_words(new)), "기록 지도": size(the_map()[1])}
+    team_head = {"팀 머리글": 700} if harness_lib.team(root) else {}     # 팀 방식: 시작글 맨 위의 [팀] 줄과 !! 알림(session-start.py)의 자리
+    parts = {**team_head, "비교표와 상태": size(must_one(base)), "인계": hs, "반영 안 한 말": size(t_words(new)), "기록 지도": size(the_map()[1])}
     if sum(parts.values()) > MUST:
         bad.append(f"시작글 1/{PAGES + 1}에 꼭 보여 줄 글이 {MUST}자를 넘었습니다(" + ", ".join(f"{a} {b}자" for a, b in parts.items()) + "). 인계에서 끝난 일과 문서에 있는 것을 위치만 남기고 줄이세요. 조건과 실패는 지우거나 합치지 마세요")
     miss = paged()[1]
