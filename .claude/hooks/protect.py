@@ -8,12 +8,7 @@
   4. 작업을 지울 수 있는 Git 명령, DB 통째 삭제
   5. .env 내용 출력
   6. 사용자 전용 승인 스크립트 실행(agy-bridge.py, approve.py): 세션이 스스로 승인하지 못하게
-  7. 팀 방식(harness.json에 team 절이 있을 때만. 설명: .claude/docs/team.md):
-     쓸 수 없는 상태(base 브랜치, 작업이 아닌 브랜치, 끝낸 작업, 개인 상태가 다른 작업 것, 다른 작업에서 시작한 세션)의 쓰기·커밋,
-     작업 종류가 바꿀 수 없는 파일(기능 작업의 공유 문서·하네스 파일, 공통 작업의 코드), 작업 범위(task.json의 scope) 밖,
-     .claude/tasks/·.claude/reviews/ 쓰기(스크립트만 쓴다), .claude/local/ 읽기·쓰기(다른 작업의 개인 기록),
-     허용 목록 밖의 Git 명령(브랜치를 옮기거나 합치는 일은 사용자가 터미널에서 task.py로), task.py의 list 말고 다른 명령.
-     팀 판정은 쓰기·명령을 검사할 때만 한다(읽기 도구에서는 git을 띄우지 않는다).
+  7. 부가 기능의 규칙(.claude/scripts/harness_ext.py가 설치돼 있고 켜져 있을 때만. 예: 팀 방식). 이 파일에는 연결 지점(X.…)만 있다.
 
 묻는 것 (exit 0 + permissionDecision "ask": 사용자에게 확인 창이 뜬다):
   대화형 세션이 하네스 파일(HARNESS)을 고치거나 지우려 할 때. 무인 실행에서는 위 1번대로 막는다.
@@ -26,7 +21,7 @@ Bash는 따옴표·heredoc·주석·줄 잇기를 해석해 명령 단위로 본
 한계: 스크립트 파일 안에서 하는 쓰기, 명령 치환으로 만든 경로(rm "$(printf 경로)" 등)와 펼치지 못한 변수 경로, 꼬인 명령은 보지 못한다. 실수 방지용이다.
 예외가 나면 exit 1로 끝나고 protect-hook.py가 쓰기·명령을 막는다(읽기는 지나간다).
 """
-import glob, hashlib, json, os, re, shlex, subprocess, sys, unicodedata
+import glob, hashlib, json, os, re, shlex, sys, unicodedata
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, ".claude", "scripts"))
@@ -68,7 +63,7 @@ def is_env_secret(r):
 
 HARNESS = ("CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json",
            ".claude/harness.json", ".claude/docs/", ".claude/hooks/", ".claude/scripts/", ".claude/agents/", ".claude/prompts/", ".claude/dashboard/",
-           ".claude/handoff/_양식.md", ".claude/handoff/_성공기준.md", ".claude/state/.gitignore")   # harness_lib.HARNESS_FILES(팀 방식의 파일 갈래)와 같게 둔다
+           ".claude/handoff/_양식.md", ".claude/handoff/_성공기준.md", ".claude/state/.gitignore")
 
 def ask_harness(r, inside=False):
     """대화형에서 하네스 파일을 고치려 하면 확인 창 목록(ASK)에 넣는다. inside면 r을 지우거나 옮길 때 함께 사라지는 하네스 파일도 본다."""
@@ -85,81 +80,10 @@ KEEP = tuple(nfc(p).rstrip("/") for p in CONF["protected"])
 SCOPE = {k: tuple(nfc(x) for x in v) for k, v in CONF["scope"].items()}
 APP = tuple(nfc(x) for x in CONF["app"])
 PROFILE = CONF.get("profile", "full")
-TEAM = harness_lib.team(ROOT, CONF)   # 팀 방식이 아니면 None: 아래 팀 규칙은 하나도 돌지 않는다
-SID = ""                              # 훅에 들어온 세션 번호(main이 넣는다)
-_TS = None
-
-def team_state():
-    """팀 방식에서 지금 써도 되는 상태인가: (참·거짓, 이유, 작업 정보). 한 번만 판정한다."""
-    global _TS
-    if _TS is None: _TS = harness_lib.writable_state(ROOT, SID or None, TEAM)
-    return _TS
-
-def is_local(r):
-    """다른 작업의 개인 기록을 치워 둔 곳(.claude/local/). 팀 방식에서는 읽지도 쓰지도 않는다."""
-    return TEAM is not None and r is not None and (r == ".claude/local" or r.startswith(".claude/local/"))
-
-def team_write(r, how):
-    """팀 방식의 쓰기 규칙. 걸리면 막는다."""
-    c = harness_lib.path_class(r, TEAM, CONF)
-    if c == "local": block(f"다른 작업의 개인 기록입니다. 읽지도 쓰지도 않습니다: {r} ({how})")
-    ok, why, info = team_state()
-    if not ok: block(f"{why} ({how}: {r})")
-    if c == "task": block(f"이 파일은 스크립트만 씁니다(task.py): {r} ({how})")
-    if r == ".claude/reviews" or r.startswith(".claude/reviews/"): block(f"이 파일은 스크립트만 씁니다(claude-review.py): {r} ({how})")
-    if c == "claude": block(f"팀 방식에서는 .claude/ 아래에서 작업 기록(인계·결정·보고서)만 씁니다: {r} ({how})")
-    if c != "record":
-        ok, why = harness_lib.kind_allows(info["kind"], r, TEAM, CONF)
-        if not ok: block(f"{why}: {r} ({how})")
-        scope = info["meta"].get("scope") or []
-        if not harness_lib.task_scope_ok(r, scope, info["task"], how):
-            block(f"작업 범위 밖입니다: {r} ({how}). 범위: {', '.join(scope)}. 넓히려면 사용자가 터미널에서 `task.py scope`를 씁니다")
-
-def team_tree(p, cur_cwd, how):
-    """팀 방식: 폴더를 통째로 지우거나 옮길 때, 그 안의 추적 파일마다 쓰기 규칙을 본다(rm -rf .github, git rm -r . 같은 경우)."""
-    if not TEAM: return
-    r = rel(p, cur_cwd)
-    if r is None or not os.path.isdir(os.path.join(ROOT, r)): return
-    try: got = subprocess.run(["git", "-C", ROOT, "-c", "core.quotepath=false", "ls-files", "-z", "--", r or "."], capture_output=True, timeout=20).stdout.decode("utf-8", "replace")
-    except (OSError, subprocess.SubprocessError): block(f"폴더 안의 파일을 확인하지 못해 막습니다: {p} ({how})")
-    for f in got.split("\0"):
-        if f: team_write(nfc(f), how)
-
-def covers_local(r):
-    """이 폴더를 통째로 뒤지면 .claude/local/(다른 작업의 개인 기록)이 함께 읽히는가"""
-    return TEAM is not None and r is not None and (r in ("", ".claude") or is_local(r)) and os.path.isdir(os.path.join(ROOT, ".claude/local"))
-
-GREP_VAL = {"grep": ("efmABCdD", {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir",
-                                  "--exclude-from", "--label", "--directories", "--devices", "--binary-files"}),
-            "rg": ("efgtTmABCjdEMr", {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--after-context", "--before-context", "--context", "--threads",
-                                      "--max-depth", "--encoding", "--replace", "--max-columns", "--max-filesize", "--sort", "--sortr", "--color", "--colors", "--pre", "--pre-glob",
-                                      "--ignore-file", "--type-add", "--type-clear", "--engine", "--path-separator", "--context-separator"}),
-            "git": ("efmABC", {"--max-depth", "--threads", "--max-count", "--after-context", "--before-context", "--context"})}
-
-def grep_parse(kind, args):
-    """grep·rg·git grep의 인자를 가른다 → (경로 인자, 짧은 옵션 글자, 긴 옵션, {옵션: 값들}). 값을 받는 옵션의 값과 검색어는 경로가 아니다."""
-    shorts, longs = GREP_VAL[kind]
-    pos, letters, flags, vals, pat, k, n = [], set(), set(), {}, False, 0, len(args)
-    while k < n:
-        x = args[k]; k += 1
-        if x == "--": pos += args[k:]; break
-        if x.startswith("--"):
-            key, eq, val = x.partition("=")
-            flags.add(key)
-            if not eq and key in longs and k < n: val, eq = args[k], "="; k += 1
-            if eq: vals.setdefault(key, []).append(val)
-            if key in ("--regexp", "--file", "--files"): pat = True   # rg --files는 검색어가 없다
-        elif x.startswith("-") and len(x) > 1:
-            for i, ch in enumerate(x[1:], 1):
-                letters.add(ch)
-                if ch in shorts:
-                    val = x[i + 1:]
-                    if not val and k < n: val = args[k]; k += 1
-                    vals.setdefault("-" + ch, []).append(val)
-                    if ch in "ef": pat = True
-                    break
-        else: pos.append(x)
-    return (pos if pat else pos[1:]), letters, flags, vals
+# 부가 기능(예: 팀 방식)의 규칙. 설치돼 있지 않으면 X는 None이고 아래의 "if X:" 줄은 아무 일도 하지 않는다.
+# 부가 기능이 있어야 하는데 없거나 읽지 못하면 ext()가 대역을 돌려준다: 그 규칙이 꺼진 채로 일하지 않도록 쓰기와 git(읽기 말고)을 막는다.
+_EXT = harness_lib.ext(ROOT, CONF)
+X = _EXT.protect(sys.modules[__name__]) if _EXT else None
 
 def gpath(x):
     """git 경로의 :/ 표기(저장소 맨 위 기준)를 절대 경로로 푼다. 그 밖의 : 표기는 해석하지 못하므로 막는다."""
@@ -168,130 +92,11 @@ def gpath(x):
     if x.startswith(":") and len(x) > 1: block(f"git 경로의 : 표기는 해석하지 못해 막습니다. 경로를 그대로 적으세요: {x}")
     return x
 
-def local_args(name, cands, cwd):
-    for c in cands:
-        if c and is_local(rel(c, cwd)): block(f"다른 작업의 개인 기록입니다. 읽지도 쓰지도 않습니다: {c} ({name})")
-
-def team_reads(name, args, cur_cwd):
-    """팀 방식: .claude/local/(다른 작업의 개인 기록)을 읽게 되는 명령을 막는다. 검색어와 옵션 값은 경로로 보지 않는다."""
-    if name in ("echo", "printf"): return
-    if name in ("grep", "egrep", "fgrep", "rg"):
-        paths, letters, flags, vals = grep_parse("rg" if name == "rg" else "grep", args)
-        local_args(name, paths + vals.get("-f", []) + vals.get("--file", []), cur_cwd)
-        if name == "rg": deep = "u" in letters or bool(flags & {"--no-ignore", "--no-ignore-vcs", "--unrestricted"})
-        else:
-            deep = bool(letters & {"r", "R"}) or bool(flags & {"--recursive", "--dereference-recursive"}) or "recurse" in vals.get("-d", []) + vals.get("--directories", [])
-            if any(v.strip("'\"*/") in ("local", ".claude") for v in vals.get("--exclude-dir", [])): deep = False
-        if deep and any(covers_local(rel(a, cur_cwd)) for a in (paths or ["."])): block(f"{LOCAL_MSG} ({name})")
-        return
-    cands, srcs, prev = [], [], ""
-    SKIP = {"tar": ("--exclude",), "rsync": ("--exclude",), "zip": ("-x",)}.get(name, ())                    # 값이 빼는 무늬인 옵션
-    DEST = {"tar": ("-C", "--directory", "-f", "--file"), "cp": ("-t", "--target-directory")}.get(name, ())   # 값이 받는 쪽·묶음 파일인 옵션
-    for x in args:
-        if prev in SKIP: pass                                    # 빼는 무늬는 경로가 아니다
-        elif x.startswith("-"):
-            if "=" in x and not x.startswith("--exclude"): cands.append(x.split("=", 1)[1])   # --exclude=.claude/local은 빼는 것이다
-        else:
-            cands.append(x)
-            if "=" in x: cands.append(x.split("=", 1)[1])          # dd if=…
-            if prev not in DEST: srcs.append(x)
-        prev = x
-    local_args(name, cands, cur_cwd)
-    # 저장소나 .claude를 통째로 복사·묶는 경우(원본 쪽만 본다. 받는 쪽과 푸는 쪽은 읽기가 아니다)
-    if name in ("cp", "rsync", "scp", "ditto"): srcs = srcs if name == "cp" and any(a in ("-t", "--target-directory") or a.startswith("--target-directory=") for a in args) else srcs[:-1]
-    elif name == "tar": srcs = srcs if any(a == "--create" or (not a.startswith("--") and a.lstrip("-")[:1] and set(a.lstrip("-")) & set("cru") and (a.startswith("-") or a is args[0])) for a in args[:3]) else []
-    elif name == "zip": srcs = srcs[1:]                              # 첫 인자는 만들 zip 파일
-    else: srcs = []
-    if srcs and not any(".claude" in a for k, a in enumerate(args) if a.startswith("--exclude") or (k and args[k - 1] in ("--exclude", "-x"))):
-        for a in srcs:
-            if covers_local(rel(a, cur_cwd)) and os.path.isdir(os.path.join(cur_cwd or ROOT, a)):
-                block(f"다른 작업의 개인 기록(.claude/local/)이 함께 들어갑니다. .claude/local을 빼고(tar·rsync는 --exclude=.claude/local, zip은 -x) 하거나 폴더를 좁히세요 ({name} {a})")
-
-def team_git_reads(sub, rest, cwd):
-    """팀 방식: git 명령이 .claude/local/을 읽게 되는 경우(작업 트리 밖 비교·검색인 --no-index, 경로 인자)."""
-    if sub in ("commit", "check-ignore"): return                 # -m의 글은 경로가 아니다. check-ignore는 내용을 읽지 않는다
-    if sub == "grep":
-        paths, letters, flags, vals = grep_parse("git", rest)
-        local_args("git grep", paths + vals.get("-f", []), cwd)
-        if "--no-index" in flags and "--exclude-standard" not in flags and any(covers_local(rel(a, cwd)) for a in (paths or ["."])): block(f"{LOCAL_MSG} (git grep --no-index)")
-        return
-    WORD = ("-S", "-G", "--grep", "--author", "--committer", "--format", "--pretty", "--since", "--until", "-m")     # 이 옵션들의 값은 글이지 경로가 아니다
-    local_args(f"git {sub}", [x.split("=", 1)[1] if x.startswith("-") and "=" in x else x for k, x in enumerate(rest)
-                              if (not x.startswith("-") or "=" in x) and not x.startswith(WORD) and not (k and rest[k - 1] in WORD)], cwd)
-    if "--no-index" in rest and any(not x.startswith("-") and covers_local(rel(x, cwd)) and os.path.isdir(os.path.join(cwd or ROOT, x)) for x in rest):
-        block(f"{LOCAL_MSG} (git {sub} --no-index)")
-
 WRAP = {"timeout": ("-s", "--signal", "-k", "--kill-after"), "gtimeout": ("-s", "--signal", "-k", "--kill-after"), "nice": ("-n", "--adjustment"),
         "taskpolicy": ("-d", "-g", "-c", "-t", "-l", "-p"), "caffeinate": ("-t", "-w"), "stdbuf": ("-i", "-o", "-e", "--input", "--output", "--error"), "setsid": (), "ionice": ("-c", "-n", "-p"),
         "xargs": ("-I", "-n", "-P", "-L", "-s", "-E", "-d", "-a", "-J", "-R", "-S", "--max-args", "--max-procs", "--delimiter", "--arg-file")}   # 값: 값을 하나 먹는 옵션
 FIND_RO = {"cat", "grep", "egrep", "fgrep", "rg", "head", "tail", "wc", "ls", "file", "stat", "echo", "printf", "test", "basename", "dirname", "md5", "md5sum", "shasum",
            "sha256sum", "du", "sort", "diff", "cmp", "nl", "od", "xxd", "strings", "sed", "awk", "readlink", "realpath", "true"}                  # find -exec로 돌려도 쓰지 않는 명령
-
-GITENV = ("GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_NAMESPACE=", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY=", "GIT_COMMON_DIR=")
-
-LOCAL_MSG = "다른 작업의 개인 기록(.claude/local/)이 함께 읽힙니다. Grep 도구를 쓰거나 --exclude-dir=local을 붙이거나 폴더를 좁히세요"
-
-GIT_READ = {"status", "diff", "log", "show", "blame", "grep", "ls-files", "ls-tree", "cat-file", "rev-parse", "rev-list", "merge-base", "diff-tree",
-            "for-each-ref", "show-ref", "describe", "shortlog", "check-ignore", "name-rev", "version", "help", "var"}
-
-def team_git(sub, rest, gopt, cur_cwd, agent):
-    """팀 방식에서 세션이 쓰는 Git 명령은 허용 목록만. 브랜치를 옮기거나 합치는 일은 사용자가 터미널에서 한다(task.py)."""
-    if any(o in ("-c", "--bare", "--no-replace-objects") or o.startswith(("--git-dir", "--work-tree", "--config-env", "--exec-path", "--namespace")) for o in gopt):
-        block("팀 방식에서는 git의 전역 옵션(-c, --git-dir 등)을 쓰지 않습니다")
-    pos = [x for x in rest if not x.startswith("-")]
-    flags = [x for x in rest if x.startswith("-") and x != "--"]
-    if sub in GIT_READ:
-        for k, x in enumerate(rest):
-            if x.startswith("--output="): check_write(x.split("=", 1)[1], cur_cwd, agent, f"git {sub} --output")
-            elif x == "--output" and k + 1 < len(rest): check_write(rest[k + 1], cur_cwd, agent, f"git {sub} --output")
-            elif x.startswith("--outp") and "--output".startswith(x.split("=", 1)[0]): block(f"git {sub}의 --output은 줄이지 말고 --output=<파일>로 적으세요")
-        return
-    if sub in ("add", "mv", "rm", "commit", "push"):
-        ok, why, info = team_state()
-        if not ok: block(f"{why} (git {sub})")
-    if sub == "add": return
-    if sub == "rm":                                       # 경로마다의 검사는 아래의 원래 검사가 한다. 여기서는 폴더 안의 파일을 본다
-        for x in pos: team_tree(gpath(x), cur_cwd, "git rm")
-        return
-    if sub == "mv":
-        pos = [gpath(x) for x in pos]
-        for x in pos: check_write(x, cur_cwd, agent, "git mv")
-        if len(pos) >= 2:
-            for x in landing(pos[:-1], pos[-1], cur_cwd): check_write(x, cur_cwd, agent, "git mv")
-        for x in pos[:-1]:
-            inside = protected_inside(rel(x, cur_cwd))
-            if inside: block(f"이 폴더를 옮기면 보호 파일이 함께 사라집니다: {inside} (git mv {x})")
-            team_tree(x, cur_cwd, "git mv")
-        return
-    if sub == "commit":
-        skip, amend = False, False
-        for x in rest:                                    # -m 등의 값은 옵션이 아니다
-            if skip: skip = False
-            elif x in ("-m", "--message", "-F", "--file", "-C", "-c", "--author", "--date", "-t", "--template"): skip = True
-            elif len(x) >= 4 and x.startswith("--") and "--amend".startswith(x): amend = True
-        if amend: block("팀 방식에서는 커밋을 고쳐 쓰지 않습니다(git commit --amend). 새 커밋으로 남기세요")
-        return
-    if sub == "push":
-        cur = team_state()[2].get("branch", "")
-        if any(f not in ("-u", "--set-upstream", "-n", "--dry-run", "-q", "--quiet", "-v", "--verbose") for f in flags) or pos not in ([], ["origin"], ["origin", cur], ["origin", "HEAD"]):
-            block(f"팀 방식에서는 지금 브랜치만 올립니다: git push -u origin {cur}. 그 밖의 push(강제·삭제·다른 브랜치)는 사용자가 터미널에서 합니다")
-        return
-    if sub == "fetch":
-        if any(f not in ("-q", "--quiet", "-v", "--verbose", "-n", "--dry-run", "--all", "--no-tags") for f in flags) or len(pos) > 2 or any(":" in x or x.startswith("+") for x in pos):
-            block("팀 방식에서는 git fetch를 기본 꼴로만 씁니다: git fetch origin")
-        return
-    if sub == "branch" and all(x in ("-a", "--all", "-r", "--remotes", "-v", "-vv", "--show-current", "--list", "-l") for x in rest): return
-    if sub == "remote" and rest in ([], ["-v"]): return
-    if sub == "config" and len(rest) == 2 and rest[0] == "--get": return
-    if sub == "stash" and rest[:1] in (["list"], ["show"]): return
-    if sub == "restore" and flags and all(o in ("--staged", "-S") for o in flags): return   # 스테이징 취소(-- 는 flags에 없다)
-    if sub == "archive":
-        for k, x in enumerate(rest):
-            if x in ("-o", "--output") and k + 1 < len(rest): check_write(rest[k + 1], cur_cwd, agent, "git archive")
-            elif x.startswith("--output="): check_write(x.split("=", 1)[1], cur_cwd, agent, "git archive")
-            elif x.startswith("-o") and len(x) > 2: check_write(x[2:], cur_cwd, agent, "git archive")
-        return
-    block(f"팀 방식에서 Claude 세션은 git {sub}을(를) 하지 않습니다. 이 명령은 사용자가 터미널에서 합니다(브랜치를 만들고 옮기고 합치는 일은 .claude/scripts/task.py)")
 
 def canon(s):
     """'성공기준', '관문 0'처럼 쳐도 같은 이름으로 본다."""
@@ -328,32 +133,18 @@ def protected(r):
 
 def is_app(r): return harness_lib.app_match(r, APP)
 
-def merging_base():
-    """팀 방식: origin/<base>를 병합하다 충돌로 멈춘 상태이고, 작업 트리의 설계_요약.md가 base의 것(승인된 것)과 같은가."""
-    try:
-        if not harness_lib.merging(ROOT) or not team_state()[0]: return False
-        g = lambda *a: subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True, timeout=20).stdout.strip()
-        ob = f"origin/{TEAM['base']}"
-        if not g("rev-parse", "-q", "--verify", "MERGE_HEAD") or g("rev-parse", "-q", "--verify", "MERGE_HEAD") != g("rev-parse", "-q", "--verify", ob + "^{commit}"): return False
-        return any(n == "설계 확인" and h and h == sha(SUMMARY) for n, h in harness_lib.base_approvals(ROOT, TEAM, team_state()[2].get("kind"), ob))
-    except Exception:
-        return False
-
 def design_closed():
     """설계 문서를 아직 쓰면 안 되는 이유. 써도 되면 None."""
     ap = approvals()
     if ap.get("관문 ⓪", ("", ""))[0] == "승인" or ap.get("문제 확정", ("", ""))[0] == "승인":
         return None
-    if TEAM: return f"아직 요구사항이 {TEAM['base']}에 없습니다(관문 ⓪). 요구사항 PR이 merge된 뒤 사용자가 터미널에서 `task.py sync`를 실행해야 설계 문서를 쓸 수 있습니다"
+    if X: return X.design_closed()
     return '아직 관문 ⓪(문제 확정) 승인 전입니다. 사용자가 첫 줄에 "관문 ⓪ 승인"이라고 쳐야 설계 문서를 쓸 수 있습니다'
 
 def app_closed():
     """앱 코드를 아직 쓰면 안 되는 이유. 써도 되면 None."""
     st, h = approvals().get("설계 확인", ("", ""))
-    if TEAM:
-        if st == "승인" and h == sha(SUMMARY): return None
-        if merging_base(): return None               # task.py sync의 병합이 충돌로 멈춘 동안: 새 설계는 이미 base의 것이다(승인 기록은 충돌을 푼 뒤 sync가 적는다)
-        return f"설계가 아직 {TEAM['base']}에 없거나, 받아 온 뒤에 {TEAM['base']}의 설계_요약.md가 바뀌었습니다(설계 확인). 설계 PR이 merge된 뒤 사용자가 터미널에서 `task.py sync`를 실행해야 앱 코드를 쓸 수 있습니다"
+    if X: return X.app_closed(st, h)
     if st == "취소": return "요구가 바뀌었다고 하셨습니다. 바뀌는 곳을 보여 주고 다시 승인받으세요"
     if st != "승인": return '아직 설계 확인 승인 전입니다. 사용자가 첫 줄에 "설계 확인 승인"이라고 쳐야 앱 코드를 쓸 수 있습니다'
     if h != sha(SUMMARY): return "승인한 뒤에 설계_요약.md가 바뀌었습니다. 바뀐 부분을 보여 주고 다시 승인받으세요"
@@ -381,7 +172,7 @@ def check_write(path, cwd, agent, how):
     r = rel(path, cwd)
     why = protected(r)
     if why: block(f"{why}: {r} ({how})")
-    if TEAM and r is not None: team_write(r, how)
+    if X and r is not None: X.write(r, how)
     if not in_scope(agent, r, how):
         block(f"{agent}의 쓰기 범위 밖입니다: {r} ({how}). {harness_lib.scope_desc(agent, SCOPE)}")
     ask_harness(r)
@@ -600,7 +391,7 @@ def check_segment(seg, cur_cwd, agent):
         if t in ("<", "<<", "<<<"):
             r = rel(seg[i + 1], cur_cwd) if t == "<" and i + 1 < len(seg) else None
             if r is not None and is_env_secret(r): block(f".env를 입력으로 넣지 않습니다(값이 로그에 남음): {r}")
-            if is_local(r): block(f"다른 작업의 개인 기록입니다. 읽지 않습니다: {r}")
+            if X: X.read(r, "input")
             i += 2; continue
         words.append(t); i += 1
     assigns = []
@@ -624,7 +415,7 @@ def check_segment(seg, cur_cwd, agent):
             elif x.startswith("-"): k += 2 if (name == "env" and x in ("-u", "--unset", "-P")) or (name == "exec" and x == "-a") else 1
             else: break
         if rest[k:]:                                 # 안의 명령이 모든 검사를 받았다(바깥 이름으로 다시 보지 않는다)
-            if is_local(rel(icwd or ROOT, None)): block("다른 작업의 개인 기록입니다. 읽지도 쓰지도 않습니다: .claude/local (env -C)")
+            if X: X.read(rel(icwd or ROOT, None), "chdir")
             check_segment(assigns + rest[k:], icwd, agent); return cur_cwd
     if name in WRAP:                                 # timeout 5 git …, nice -n 15 …, taskpolicy -b …, xargs …: 앞의 것을 벗기고 안의 명령을 본다
         rest, k = list(args), 0
@@ -633,7 +424,7 @@ def check_segment(seg, cur_cwd, agent):
         if name in ("timeout", "gtimeout") and k < len(rest): k += 1      # 시간
         if rest[k:]:
             check_segment(assigns + rest[k:], cur_cwd, agent)
-            if name == "xargs" and TEAM: team_reads(name, rest[:k], cur_cwd)   # xargs 자신의 인자(-a 파일)만 더 본다
+            if name == "xargs" and X: X.reads(name, rest[:k], cur_cwd)   # xargs 자신의 인자(-a 파일)만 더 본다
             return cur_cwd
     if name in ("bash", "sh", "zsh", "dash", "ksh"):  # sh -c '명령': 안의 글을 같은 검사에 넣는다(스크립트 파일은 보지 못한다. 알려진 한계)
         k = 0
@@ -649,9 +440,7 @@ def check_segment(seg, cur_cwd, agent):
             k += 2 if x[-1] in "oO" else 1               # -o pipefail, -euo pipefail, +O extglob: 값을 하나 먹는다
     if name == "eval" and args:
         check_bash(" ".join(args), cur_cwd, agent, 1); return cur_cwd
-    if TEAM and ((name == "git" and any(a.startswith(GITENV) for a in assigns)) or (name in ("export", "declare", "typeset", "readonly") and any(a.startswith(GITENV) for a in args))):
-        block("팀 방식에서는 git에 GIT_DIR·GIT_WORK_TREE 같은 환경변수를 주지 않습니다")
-    if TEAM and name != "git": team_reads(name, args, cur_cwd)   # .claude/local/을 읽게 되는 명령(git은 아래에서 하위 명령을 알고 나서 본다)
+    if X: X.command(name, args, assigns, cur_cwd)
     low = " ".join(words).lower()
 
     if name == "cd" and args:
@@ -665,13 +454,6 @@ def check_segment(seg, cur_cwd, agent):
         if name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec") or re.match(r"python[0-9.]*$", name) else ""
     if hit:
         block(f"{hit}는 사용자와 외부 오케스트레이터(Antigravity) 전용입니다. Claude 세션은 실행할 수 없습니다(자체 승인 방지)")
-
-    # 팀 방식: 작업을 만들고 옮기고 끝내는 task.py는 사용자가 터미널에서 실행한다. 세션은 목록(list)만 본다
-    if TEAM:
-        toks = [name] + args if name == "task.py" else args if name in ("bash", "sh", "zsh", "dash", "source", ".", "env", "exec") or re.match(r"python[0-9.]*$", name) else []
-        at = next((k for k, x in enumerate(toks) if os.path.basename(x) == "task.py"), -1)
-        if at >= 0 and toks[at + 1:at + 2] != ["list"]:
-            block("task.py는 사용자가 터미널에서 실행합니다(작업 시작·옮기기·맞추기·끝내기). Claude 세션은 `task.py list`만 실행할 수 있습니다")
 
     # DB 통째 삭제
     if re.search(r"drop\s+(database|schema)\b", low) or "flywayclean" in low.replace(" ", ""):
@@ -689,11 +471,7 @@ def check_segment(seg, cur_cwd, agent):
                 if opt == "-C": gcwd = os.path.normpath(os.path.join(gcwd or ROOT, os.path.expanduser(val)))
         if not a: return cur_cwd
         sub, rest = a[0], a[1:]
-        if TEAM: team_git_reads(sub, rest, gcwd)
-        if TEAM and any(o.startswith(("--git-dir", "--work-tree", "--namespace")) for o in gopt):   # -C가 어디를 가리키든: 이 저장소를 밖에서 다루는 길
-            block("팀 방식에서는 git의 --git-dir·--work-tree 옵션을 쓰지 않습니다")
-        if TEAM and rel(gcwd or ROOT, None) is not None:   # 이 저장소 안에서 도는 git만 본다
-            team_git(sub, rest, gopt, gcwd, agent)
+        if X: X.git(sub, rest, gopt, gcwd, agent)
         if sub == "stash" and (not rest or rest[0] not in ("list", "show")):
             block("git stash는 커밋 안 된 작업을 치웁니다. 사용자 확인 없이 쓰지 않습니다")
         if sub == "clean" and not any(x in ("-n", "--dry-run") for x in rest):
@@ -796,7 +574,7 @@ def check_segment(seg, cur_cwd, agent):
         for p in (targets[:-1] if name == "mv" else targets):
             inside = protected_inside(rel(p, cur_cwd))
             if inside: block(f"이 폴더를 지우거나 옮기면 보호 파일이 함께 사라집니다: {inside} ({name} {p})")
-            team_tree(p, cur_cwd, name)
+            if X: X.tree(p, cur_cwd, name)
             ask_harness(rel(p, cur_cwd), inside=True)
     return cur_cwd
 
@@ -810,21 +588,20 @@ def main():
     ti = d.get("tool_input", {}) or {}
     cwd = d.get("cwd") or ROOT
     agent = d.get("agent_type") or ""
-    global SID
-    SID = d.get("session_id") if isinstance(d.get("session_id"), str) else ""
+    if X: X.sid = d.get("session_id") if isinstance(d.get("session_id"), str) else ""
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         check_write(ti.get("file_path") or ti.get("notebook_path"), cwd, agent, tool)
     elif tool == "Read":
         r = rel(ti.get("file_path"), cwd)
         if r is not None and is_env_secret(r):
             block(f".env는 읽지 않습니다(값이 로그에 남음). 필요한 변수 이름은 .env.example을 보세요: {r}")
-        if is_local(r): block(f"다른 작업의 개인 기록입니다. 읽지 않습니다: {r}")
+        if X: X.read(r, "read")
     elif tool == "Grep":
         r = rel(ti.get("path"), cwd)
         g = ti.get("glob") or ""
         if (r is not None and is_env_secret(r)) or re.search(r"(^|[/{,*])\.env(\*|\.(?!example)|$|[},])", g):
             block(".env 내용을 검색하지 않습니다(값이 로그에 남음)")
-        if is_local(r): block(f"다른 작업의 개인 기록입니다. 검색하지 않습니다: {r}")
+        if X: X.read(r, "grep")
     elif tool == "Bash":
         check_bash(ti.get("command", ""), cwd, agent)
     if ASK:   # 대화형에서 하네스 파일을 고치려 함: 막지 않고 사용자에게 묻는다(ASCII로 내보내 출력 인코딩에 걸리지 않게 한다)

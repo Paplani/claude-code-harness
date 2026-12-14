@@ -514,7 +514,8 @@ def make_copy(work, copy, targets):
             shutil.copytree(keep, copy, symlinks=True, dirs_exist_ok=True)
         else:
             shutil.rmtree(full, ignore_errors=True)
-    for d in (".claude/tasks", ".claude/local"):                     # 팀 방식: 다른 작업의 기록과 개인 상태는 검토자에게 주지 않는다
+    _ext = harness_lib.ext(ROOT)
+    for d in (_ext.review_exclude() if _ext else ()):                # 부가 기능(팀 방식 등): 검토자에게 주지 않을 폴더
         if not any(t == d or t.startswith(d + "/") for t in targets):
             shutil.rmtree(os.path.join(copy, d), ignore_errors=True)
     for dp, _ds, fs in os.walk(copy):

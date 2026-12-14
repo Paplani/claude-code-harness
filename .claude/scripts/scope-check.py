@@ -20,7 +20,9 @@ snap = os.path.join(root, ".claude/state/ctx/scope-before.json")
 nfc = lambda s: unicodedata.normalize("NFC", s)
 CONF = json.load(open(os.path.join(root, ".claude/harness.json"), encoding="utf-8"))
 IGNORE = set(CONF.get("ignore", []))
-SKIP = (".claude/state/ctx/", ".claude/state/logs/", ".claude/state/run.lock/", ".claude/state/chat.lock/", ".claude/state/review-jobs/", ".claude/local/")
+SKIP = (".claude/state/ctx/", ".claude/state/logs/", ".claude/state/run.lock/", ".claude/state/chat.lock/", ".claude/state/review-jobs/")
+_ext = harness_lib.ext(root, CONF)                # 부가 기능(팀 방식 등)
+if _ext: SKIP += _ext.private_dirs()             # 부가 기능이 두는 개인 기록 폴더
 def skip(p):
     parts = p.split("/")
     return p.startswith(SKIP) or IGNORE & set(parts) or parts[-1] == ".DS_Store" \
@@ -54,13 +56,8 @@ APP = [nfc(x) for x in CONF.get("app", [])]
 agents, mine = [a.strip() for a in rest[0].split(",") if a.strip()], [nfc(m).removeprefix("./") for m in rest[1:]]
 if not agents: print("에이전트 이름을 주세요", file=sys.stderr); sys.exit(2)
 own = lambda p: any(p == s.rstrip("/") or (s.endswith("/") and p.startswith(s)) for s in mine)
-# 팀 방식: 작업 범위(task.json의 scope)도 함께 지켜야 한다
-TSCOPE, TTASK = [], ""
-if harness_lib.team(root, CONF):
-    _k = harness_lib.task_of(harness_lib.branch(root))
-    _m = harness_lib.task_meta(root, _k[2]) if _k else None
-    if _m: TSCOPE, TTASK = _m.get("scope") or [], _k[2]
-in_task = lambda p: not TSCOPE or harness_lib.task_scope_ok(p, TSCOPE, TTASK)
+# 부가 기능(팀 방식 등)에 쓰기 범위가 따로 있으면 그것도 함께 지켜야 한다
+in_task = _ext.scope_fn(root, CONF) if _ext else (lambda p: True)
 inside = lambda p: own(p) or (in_task(p) and any(harness_lib.scope_ok(a, p, SCOPE, APP) or (a in SCOPE and p == ".claude/state/reports") for a in agents))
 old, now = json.load(open(snap)), take()
 out = [(("새 파일" if p not in old else "지움" if p not in now else "고침"), p)

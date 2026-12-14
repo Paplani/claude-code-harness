@@ -58,25 +58,6 @@ def owner_me():
     return (str(p), harness_lib.pname(p)) if p != me else ("", "")
 
 
-def team_head(team, okay, why, info):
-    """팀 방식의 머리글: 지금 작업, 쓸 수 없는 상태면 그 이유, main의 공유 문서가 바뀌었는지, 담당이 다른지."""
-    if not okay:
-        return (f"!! 팀 방식: 지금은 작업할 수 없는 상태입니다. {why}\n"
-                "   이 창에서는 파일을 고치거나 커밋하지 말고(훅이 막습니다) 먼저 사용자에게 이 사실을 알리세요. 읽기는 됩니다. 아래 기록은 다른 작업의 것일 수 있습니다.")
-    m, me = info.get("meta") or {}, harness_lib.user_name(ROOT)
-    out = [f"[팀] 작업 {info['task']}({harness_lib.KIND_KO[info['kind']]} 작업) · 브랜치 {info['branch']} · 담당 {m.get('owner', '?')} · 범위 {', '.join(m.get('scope') or []) or '없음'}. "
-           "브랜치를 옮기거나 main을 합치는 일은 사용자가 터미널에서 .claude/scripts/task.py로 합니다. 끝난 작업의 결정은 .claude/tasks/에 있습니다."]
-    if m.get("owner") and m["owner"] != me: out.append(f"!! 이 작업의 담당은 {m['owner']}입니다(지금 사용자: {me}). 사용자에게 알리세요.")
-    try:
-        ob = f"origin/{team['base']}"
-        mb = subprocess.run(["git", "-C", ROOT, "merge-base", ob, "HEAD"], capture_output=True, text=True).stdout.strip()
-        if mb and subprocess.run(["git", "-C", ROOT, "diff", "--quiet", mb, ob, "--", *team["shared"]], capture_output=True).returncode == 1:
-            out.append(f"!! {team['base']}의 공유 문서(요구사항·설계)가 바뀌었습니다. 사용자에게 이 세션을 끝낸 뒤 터미널에서 `.claude/scripts/task.py sync`를 실행해 달라고 하세요(세션이 열려 있으면 task.py가 돌지 않습니다).")
-    except OSError:
-        pass
-    return "\n".join(out)
-
-
 def main():
     try: d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except ValueError: d = None
@@ -85,9 +66,9 @@ def main():
         src = (jstr(d.get("source")) or "startup").rstrip("\n")
         sid = jstr(d.get("session_id")).rstrip("\n")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", sid): sid = ""
-    # 팀 방식: 쓸 수 없는 상태(base 브랜치, 끝낸 작업, 개인 상태가 다른 작업 것 …)면 기준 파일을 하나도 쓰지 않고 머리글로 알리기만 한다
-    team, tok, twhy, tinfo = harness_lib.team(ROOT), True, "", {}
-    if team: tok, twhy, tinfo = harness_lib.writable_state(ROOT, None, team)
+    # 부가 기능(팀 방식 등): 쓸 수 없는 상태면 기준 파일을 하나도 쓰지 않고 머리글로 알리기만 한다
+    ext, tok, twhy, tinfo = harness_lib.ext(ROOT), True, "", {}
+    if ext: tok, twhy, tinfo = ext.state(ROOT, None)
     if tok: os.makedirs(C, exist_ok=True)
 
     # 세션 주인: 이 폴더에서 일하는 claude 프로세스 하나를 ctx/owner에 "세션 pid 이름"으로 적는다.
@@ -111,8 +92,8 @@ def main():
 
     if src == "compact":
         if sid and tok:
-            for ext in (".soft", ".hard", ".miss"):
-                try: os.remove(os.path.join(C, sid + ext))
+            for suf in (".soft", ".hard", ".miss"):
+                try: os.remove(os.path.join(C, sid + suf))
                 except OSError: pass
         head = "=== 방금 대화가 압축됐습니다. 아래 인계는 옛것일 수 있습니다. 커밋 안 한 변경과 맞춰 보기 전에는 파일을 고치지 마세요. ==="
         line = ""                                    # 방금 압축 직전에 pre-compact.py가 적은 줄
@@ -137,7 +118,7 @@ def main():
         head = f"""!! 이 폴더에 다른 Claude 세션이 열려 있습니다: 세션 {other}. 하네스는 메인 세션을 한 번에 하나만 씁니다.
    이 창에서는 파일을 고치거나 커밋하지 말고, 먼저 사용자에게 이 사실을 알리세요. 다른 창을 닫은 뒤 이 창에서 /clear 하면 이 창이 이어받습니다.
 {head}"""
-    if team: head = team_head(team, tok, twhy, tinfo) + "\n" + head
+    if ext: head = ext.session_head(ROOT, tok, twhy, tinfo) + "\n" + head
     try: out = harness_lib.run_py(ROOT, ".claude/scripts/records.py", "start", head).stdout.rstrip("\n")
     except Exception: out = ""
     harness_lib.utf8_stdio()

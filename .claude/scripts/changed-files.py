@@ -13,21 +13,17 @@ except FileNotFoundError: start = ""
 sys.path.insert(0, os.path.join(root, ".claude/scripts"))
 sys.dont_write_bytecode = True   # 프로젝트에 __pycache__를 만들지 않는다
 import harness_lib
-team = harness_lib.team(root)
+ext = harness_lib.ext(root)                      # 부가 기능(팀 방식 등)
 files = set()
 if start and start != "없음" and git("cat-file", "-e", start + "^{commit}").returncode == 0:
-    if team:   # 팀 방식: 이 브랜치의 자기 커밋만 센다(main을 병합해 들어온 남의 변경은 빼고) + 커밋 안 한 변경
-        for c in git("rev-list", "--first-parent", "--no-merges", f"{start}..HEAD").stdout.split():
-            files |= set(git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", c).stdout.split("\0"))
-        files |= set(git("diff", "--name-only", "-z", "--no-renames", "HEAD").stdout.split("\0"))
-    else:
-        files |= set(git("diff", "--name-only", "-z", "--no-renames", start).stdout.split("\0"))
+    mine = ext.changed_files(root, start, git) if ext else None   # 부가 기능이 "이번에 바꾼 파일"을 따로 세면 그것을 쓴다
+    files |= mine if mine is not None else set(git("diff", "--name-only", "-z", "--no-renames", start).stdout.split("\0"))
 else:   # 시작 커밋을 모르거나 커밋이 아직 없으면 올린 파일 전부(인덱스)
     files |= set(git("ls-files", "-z").stdout.split("\0"))
 files |= set(git("ls-files", "-o", "--exclude-standard", "-z").stdout.split("\0"))
 nfc = lambda s: unicodedata.normalize("NFC", s)
 out = sorted({nfc(f) for f in files if f} - {nfc(".claude/handoff/인계.md"), nfc(".claude/handoff/승인기록.md"), nfc(".claude/handoff/사용자지시.md")})
-out = [f for f in out if not f.startswith((".claude/state/", ".claude/reviews/") + ((".claude/tasks/",) if team else ()))]
+out = [f for f in out if not f.startswith((".claude/state/", ".claude/reviews/") + (ext.record_skip() if ext else ()))]
 if not out: print("- 없음")
 elif len(out) <= 12:
     for f in out: print(f"- {f}")

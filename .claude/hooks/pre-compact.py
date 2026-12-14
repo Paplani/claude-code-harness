@@ -24,7 +24,8 @@ def main():
     if isinstance(d, dict):
         sid, tp = jstr(d.get("session_id")).rstrip("\n"), jstr(d.get("transcript_path")).rstrip("\n")
         trig = (jstr(d.get("trigger")) or "?").rstrip("\n")
-    if harness_lib.team(ROOT) and not harness_lib.writable_state(ROOT, sid or None)[0]: sys.exit(0)   # 팀 방식: 쓸 수 없는 상태면 적지 않는다
+    ext = harness_lib.ext(ROOT)
+    if ext and not ext.state(ROOT, sid or None)[0]: sys.exit(0)   # 부가 기능(팀 방식 등): 쓸 수 없는 상태면 적지 않는다
     tok = None
     if tp and os.path.isfile(tp):
         tok = harness_lib.last_usage(tp)[0]

@@ -16,8 +16,7 @@
       "Bash(.claude/scripts/token-report.py:*)",
       "Bash(.claude/scripts/findings-check.py:*)",
       "Bash(.claude/scripts/gate-pack.py:*)",
-      "Bash(.claude/scripts/harness-test.py:*)",
-      "Bash(.claude/scripts/task.py list:*)"
+      "Bash(.claude/scripts/harness-test.py:*)"
     ],
     "deny": [
       "Read(./.env)",

@@ -487,8 +487,9 @@ if mode == "check":
         s_ = f"인계가 {hs}자입니다({big}). 정한 것과 끝난 일은 decisions.md로, 문서에 있는 것은 위치만 적으세요"
         if hs > HANDMAX: bad.append(s_ + f". {HANDMAX}자를 넘으면 교대하지 않습니다")
         else: note.append(s_ + f". {HAND}자 아래가 알맞습니다")
-    team_head = {"팀 머리글": 700} if harness_lib.team(root) else {}     # 팀 방식: 시작글 맨 위의 [팀] 줄과 !! 알림(session-start.py)의 자리
-    parts = {**team_head, "비교표와 상태": size(must_one(base)), "인계": hs, "반영 안 한 말": size(t_words(new)), "기록 지도": size(the_map()[1])}
+    _ext = harness_lib.ext(root)
+    ext_head = _ext.head_part(root) if _ext else {}                     # 부가 기능이 시작글 맨 위에 넣는 머리글의 자리
+    parts = {**ext_head, "비교표와 상태": size(must_one(base)), "인계": hs, "반영 안 한 말": size(t_words(new)), "기록 지도": size(the_map()[1])}
     if sum(parts.values()) > MUST:
         bad.append(f"시작글 1/{PAGES + 1}에 꼭 보여 줄 글이 {MUST}자를 넘었습니다(" + ", ".join(f"{a} {b}자" for a, b in parts.items()) + "). 인계에서 끝난 일과 문서에 있는 것을 위치만 남기고 줄이세요. 조건과 실패는 지우거나 합치지 마세요")
     miss = paged()[1]

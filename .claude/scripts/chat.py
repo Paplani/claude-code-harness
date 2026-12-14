@@ -124,8 +124,9 @@ def main():
     harness_lib.utf8_stdio()
     args = sys.argv[1:]
     os.chdir(ROOT)
-    if harness_lib.team(ROOT):                       # 팀 방식: 쓸 수 없는 상태(base 브랜치, 끝낸 작업 …)면 돌리지 않는다
-        okay, why, _ = harness_lib.writable_state(ROOT)
+    ext = harness_lib.ext(ROOT)
+    if ext:                                          # 부가 기능(팀 방식 등): 쓸 수 없는 상태면 돌리지 않는다
+        okay, why, _ = ext.state(ROOT, None)
         if not okay:
             print(f"시작 안 함: {why}", file=sys.stderr); return 2
     os.makedirs(CTX, exist_ok=True); os.makedirs(os.path.dirname(LOG), exist_ok=True)

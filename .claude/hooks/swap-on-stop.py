@@ -87,7 +87,8 @@ def main():
     if jstr(d.get("agent_id")): sys.exit(0)
     sid, tp = jstr(d.get("session_id")).rstrip("\n"), jstr(d.get("transcript_path")).rstrip("\n")
     if not (sid and os.path.isfile(MARK)): sys.exit(0)
-    if harness_lib.team(ROOT) and not harness_lib.writable_state(ROOT, sid)[0]: sys.exit(0)   # 팀 방식: 쓸 수 없는 상태면 아무것도 하지 않는다
+    ext = harness_lib.ext(ROOT)
+    if ext and not ext.state(ROOT, sid)[0]: sys.exit(0)   # 부가 기능(팀 방식 등): 쓸 수 없는 상태면 아무것도 하지 않는다
     mark = harness_lib.read_json(MARK)
     if not isinstance(mark, dict): mark = {}
     if jstr(mark.get("session_id")).rstrip("\n") != sid: sys.exit(0)
